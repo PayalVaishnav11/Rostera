@@ -1,0 +1,165 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum CalendarType {
+  ALWAYS_ON
+  HOLIDAYS_OFF
+  SUNDAY_AND_HOLIDAYS_OFF
+}
+
+enum AvailabilityKind {
+  LEAVE
+  COMP_OFF
+  UNAVAILABLE
+}
+
+enum RosterStatus {
+  DRAFT
+  PUBLISHED
+}
+
+enum DayStatus {
+  WORKING
+  WEEKLY_OFF
+  LEAVE
+  COMP_OFF
+  HOLIDAY
+  UNAVAILABLE
+}
+
+enum ConflictSeverity {
+  HARD
+  SOFT
+}
+
+model Pod {
+  id        String     @id @default(cuid())
+  name      String     @unique
+  leadId    String?    @unique
+  lead      Employee?  @relation("PodLead", fields: [leadId], references: [id])
+  employees Employee[] @relation("PodMembers")
+  createdAt DateTime   @default(now())
+}
+
+model Employee {
+  id                 String         @id @default(cuid())
+  name               String
+  role               String         @default("Associate")
+  preferredWeeklyOff Int            @default(0) // 0=Sun .. 6=Sat
+  podId              String?
+  pod                Pod?           @relation("PodMembers", fields: [podId], references: [id])
+  ledPod             Pod?           @relation("PodLead")
+  assignments        Assignment[]
+  availability       Availability[]
+  rosterDays         RosterDay[]
+  createdAt          DateTime       @default(now())
+}
+
+model Brand {
+  id        String         @id @default(cuid())
+  name      String         @unique
+  processes BrandProcess[]
+  createdAt DateTime       @default(now())
+}
+
+model Process {
+  id             String         @id @default(cuid())
+  name           String         @unique
+  code           String         @unique
+  brandProcesses BrandProcess[]
+  createdAt      DateTime       @default(now())
+}
+
+model BrandProcess {
+  id           String       @id @default(cuid())
+  brandId      String
+  processId    String
+  brand        Brand        @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  process      Process      @relation(fields: [processId], references: [id], onDelete: Cascade)
+  calendarType CalendarType @default(SUNDAY_AND_HOLIDAYS_OFF)
+  minStaff     Int          @default(1)
+  assignments  Assignment[]
+  createdAt    DateTime     @default(now())
+
+  @@unique([brandId, processId])
+}
+
+model Assignment {
+  id             String       @id @default(cuid())
+  employeeId     String
+  brandProcessId String
+  employee       Employee     @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  brandProcess   BrandProcess @relation(fields: [brandProcessId], references: [id], onDelete: Cascade)
+  createdAt      DateTime     @default(now())
+
+  @@unique([employeeId, brandProcessId])
+}
+
+model PublicHoliday {
+  id        String   @id @default(cuid())
+  date      String // YYYY-MM-DD
+  name      String
+  createdAt DateTime @default(now())
+
+  @@unique([date])
+}
+
+model Availability {
+  id         String           @id @default(cuid())
+  employeeId String
+  date       String // YYYY-MM-DD
+  kind       AvailabilityKind
+  note       String?
+  employee   Employee         @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  createdAt  DateTime         @default(now())
+
+  @@unique([employeeId, date])
+}
+
+model Roster {
+  id        String           @id @default(cuid())
+  year      Int
+  month     Int // 1-12
+  status    RosterStatus     @default(DRAFT)
+  days      RosterDay[]
+  conflicts RosterConflict[]
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+
+  @@unique([year, month])
+}
+
+model RosterDay {
+  id         String    @id @default(cuid())
+  rosterId   String
+  employeeId String
+  date       String // YYYY-MM-DD
+  status     DayStatus
+  roster     Roster    @relation(fields: [rosterId], references: [id], onDelete: Cascade)
+  employee   Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@unique([rosterId, employeeId, date])
+  @@index([rosterId, date])
+}
+
+model RosterConflict {
+  id               String           @id @default(cuid())
+  rosterId         String
+  date             String
+  brandProcessId   String?
+  brandName        String
+  processName      String
+  severity         ConflictSeverity
+  message          String
+  requiredStaff    Int              @default(1)
+  availableStaff   Int              @default(0)
+  backupSuggestion String?
+  roster           Roster           @relation(fields: [rosterId], references: [id], onDelete: Cascade)
+
+  @@index([rosterId, severity])
+}
