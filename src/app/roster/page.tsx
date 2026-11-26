@@ -8,6 +8,7 @@ import { getRosterBundle } from "@/lib/roster-service";
 import { monthLabel } from "@/lib/dates";
 import { isOperatingDay } from "@/lib/scheduler";
 import { publishRosterAction } from "@/app/actions";
+import { MonthCalendar } from "@/components/MonthCalendar";
 
 export const instant = false;
 
@@ -221,6 +222,23 @@ export default async function RosterPage({
               Publish roster
             </button>
           </form>
+        )}
+
+        {roster && (
+          <div className="mt-4">
+            <MonthCalendar
+              year={year}
+              month={month}
+              holidays={holidays.map((holiday) => ({
+                date: holiday.date,
+                name: holiday.name,
+              }))}
+              conflicts={roster.conflicts.map((conflict) => ({
+                date: conflict.date,
+                severity: conflict.severity,
+              }))}
+            />
+          </div>
         )}
       </main>
     </div>

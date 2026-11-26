@@ -8,6 +8,7 @@ import {
   createLeaveAction,
   createProcessAction,
   deleteAssignmentAction,
+  syncIndiaHolidaysAction,
 } from "@/app/actions";
 import { prisma } from "@/lib/db";
 import { WEEKDAY_NAMES } from "@/lib/dates";
@@ -259,6 +260,27 @@ export default async function SetupPage() {
         </Section>
 
         <Section title="Public holidays">
+          <div className="mb-3 flex flex-wrap items-end gap-2">
+            <form action={syncIndiaHolidaysAction} className="flex items-end gap-2">
+              <label className="text-xs font-medium text-stone-600">
+                India holiday year
+                <input
+                  type="number"
+                  name="year"
+                  min="2000"
+                  max="2100"
+                  defaultValue={new Date().getFullYear()}
+                  className="mt-1 block w-28 rounded border border-stone-300 bg-white px-2 py-1.5 text-sm"
+                />
+              </label>
+              <button className="rounded bg-teal-800 px-3 py-1.5 text-sm font-medium text-white hover:bg-teal-900">
+                Sync India holidays
+              </button>
+            </form>
+          </div>
+          <p className="mb-3 text-xs text-stone-500">
+            National holidays are synchronized automatically. Add or update a date below for state, regional, or company-specific closures.
+          </p>
           <form action={createHolidayAction} className="mb-3 flex flex-wrap gap-2">
             <input
               type="date"
@@ -273,10 +295,10 @@ export default async function SetupPage() {
               className="rounded border border-stone-300 px-2 py-1.5 text-sm"
             />
             <button className="rounded bg-stone-900 px-3 py-1.5 text-sm text-white">
-              Add
+              Add override
             </button>
           </form>
-          <ul className="text-sm text-stone-700">
+          <ul className="max-h-48 overflow-auto text-sm text-stone-700">
             {holidays.map((h) => (
               <li key={h.id}>
                 {h.date} — {h.name}
