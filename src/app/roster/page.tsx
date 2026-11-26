@@ -98,8 +98,8 @@ export default async function RosterPage({
                 key={key}
                 href={href}
                 className={`rounded px-3 py-1.5 ${active
-                    ? "bg-stone-900 text-white"
-                    : "bg-white text-stone-700 ring-1 ring-stone-200"
+                  ? "bg-stone-900 text-white"
+                  : "bg-white text-stone-700 ring-1 ring-stone-200"
                   }`}
               >
                 {label}
@@ -268,8 +268,8 @@ function FilterSelect({
             key={o.id}
             href={`${base}&${name}=${o.id}`}
             className={`rounded px-2 py-1 text-[11px] ${current === o.id
-                ? "bg-teal-800 text-white"
-                : "bg-white text-stone-700 ring-1 ring-stone-200"
+              ? "bg-teal-800 text-white"
+              : "bg-white text-stone-700 ring-1 ring-stone-200"
               }`}
           >
             {o.label.split(" — ")[0]}
