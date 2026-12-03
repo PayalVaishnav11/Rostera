@@ -34,7 +34,7 @@ yarn-error.log*
 .env
 .env.local
 .env.*.local
-!.env.example
+.env.example
 
 # local sqlite (seeded copy may be committed as prisma/demo.db for deploys)
 prisma/dev.db

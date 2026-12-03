@@ -40,6 +40,7 @@ type Props = {
   processId?: string;
   employeeId?: string;
   holidays?: string[];
+  canEdit?: boolean;
 };
 
 export function RosterGrid({
@@ -55,6 +56,7 @@ export function RosterGrid({
   processId,
   employeeId,
   holidays = [],
+  canEdit = true,
 }: Props) {
   const dates = monthDays(year, month);
   const holidaySet = new Set(holidays);
@@ -122,9 +124,8 @@ export function RosterGrid({
                 return (
                   <th
                     key={date}
-                    className={`min-w-10 border-b border-stone-200 px-1 py-2 text-center font-medium ${
-                      isSun ? "bg-stone-100 text-stone-500" : "text-stone-700"
-                    }`}
+                    className={`min-w-10 border-b border-stone-200 px-1 py-2 text-center font-medium ${isSun ? "bg-stone-100 text-stone-500" : "text-stone-700"
+                      }`}
                     title={date}
                   >
                     <div>{day}</div>
@@ -160,8 +161,7 @@ export function RosterGrid({
                               (a) =>
                                 `${a.brandProcess.brand.name}/${a.brandProcess.process.code}`,
                             )
-                            .join(", ")}${
-                            emp.assignments.length > 2 ? "…" : ""
+                            .join(", ")}${emp.assignments.length > 2 ? "…" : ""
                           }`}
                       </div>
                     </td>
@@ -175,14 +175,18 @@ export function RosterGrid({
                           key={`${emp.id}-${date}`}
                           className="border-b border-stone-100 px-0.5 py-1 text-center"
                         >
-                          <DayEditForm
-                            year={year}
-                            month={month}
-                            employeeId={emp.id}
-                            date={date}
-                            status={status}
-                            hasGap={hasGap}
-                          />
+                          {canEdit ? (
+                            <DayEditForm
+                              year={year}
+                              month={month}
+                              employeeId={emp.id}
+                              date={date}
+                              status={status}
+                              hasGap={hasGap}
+                            />
+                          ) : (
+                            <StatusBadge status={status} hasGap={hasGap} title={`${date}: ${status}`} />
+                          )}
                         </td>
                       );
                     })}

@@ -2,8 +2,7 @@
 
 Coverage-first monthly roster planner for a multi-brand CX / operations team. Built for the DataStraw internship assessment.
 
-**Stack:** Next.js (App Router) + TypeScript · Prisma · SQLite (local / demo) · Tailwind · Vitest  
-**Optional production DB:** Supabase Postgres (same Prisma schema; change `provider` to `postgresql`)
+**Stack:** Next.js 16 (App Router) + TypeScript · Prisma 7 · PostgreSQL with `pg` adapter · Clerk · Tailwind · Vitest
 
 ## What it does
 
@@ -12,16 +11,31 @@ Coverage-first monthly roster planner for a multi-brand CX / operations team. Bu
 - Generates a monthly roster with coverage-first weekly offs
 - Detects hard coverage gaps and soft preference violations, with backup suggestions
 - Supports company / pod / brand / process / employee views
-- Lets an ops manager change a day (e.g. mark leave) and revalidate affected coverage
+- Provides company-admin, pod-lead, and employee roles with server-side authorization
+- Lets employees request leave/comp-off and allows admins or their pod lead to review it
+- Revalidates affected existing rosters when approved leave is recorded
 - Exports the roster as CSV
+
+## Authentication and first admin
+
+Clerk manages identity and sessions. App roles and employee links are stored in PostgreSQL. New accounts must be invited by a company admin; direct signup links without a Clerk invitation ticket are redirected to sign-in.
+
+1. Run Clerk's official initializer once: `npx -y clerk@latest init`. Keep the credentials it writes to `.env` private.
+2. Set `DATABASE_URL` to a PostgreSQL connection string and `NEXT_PUBLIC_APP_URL` to the app origin.
+3. Set `CLERK_BOOTSTRAP_ADMIN_EMAIL` to the verified email of the first admin account.
+4. Sign in with that Clerk account once. The app creates its admin mapping. Remove `CLERK_BOOTSTRAP_ADMIN_EMAIL` after bootstrapping.
+5. In Setup → Workforce, invite users and assign their role and employee record. A pod-lead account must be linked to the employee currently leading that employee's pod.
+6. Configure Clerk for invitation-only signup in the Clerk dashboard as well. The app rejects direct signup routes, but provider-level restriction is also required.
+
+The production-oriented data-model assessment and staged adoption plan for `public/roster_schema.sql` is documented in [docs/production-model-roadmap.md](docs/production-model-roadmap.md).
 
 ## Quick start
 
 ```bash
 npm install
 cp .env.example .env
-npx prisma db push
-npm run db:seed
+npx -y clerk@latest init
+npm run db:setup
 npm run dev
 ```
 
@@ -31,13 +45,15 @@ Demo month is **December 2026** (seeded holidays, leaves, and a generated draft 
 
 ```bash
 npm test          # scheduler unit tests
-npm run build     # generate client, push schema, seed, build
+npm run build     # generate Prisma client and build
 ```
+
+`db:setup` runs `prisma db push` and the demo seed. The seed clears and recreates demo records; run it only against an empty/local demo database or when intentionally resetting the demo data. For production, use reviewed Prisma Migrate migrations and never seed or reset the live database during deployment.
 
 ## Assumptions
 
 - Fictional brand and employee names
-- Day-level scheduling only (no shifts)
+- Day-level scheduling only (no shifts yet)
 - Public holidays for Dec 2026: Christmas Day (25), Boxing Day Observed (26)
 - Preferred weekly off is a **soft** preference
 - Leave, comp-off, unavailable, and public holidays (for the employee calendar) are **hard** blocks
@@ -53,7 +69,7 @@ Browser UI  →  Next.js Server Actions  →  Prisma  →  SQLite / Postgres
                  lib/scheduler.ts (pure coverage engine)
 ```
 
-There is no separate FastAPI service and no auth wall. Reviewers can open the public URL and use the seeded data immediately.
+There is no separate FastAPI service. Authenticated application routes are protected by Clerk; an invited user must also have an active app-role mapping. Production reviewer access therefore requires an explicitly provisioned demo account.
 
 ## How you think (assessment answers)
 
@@ -94,14 +110,14 @@ Keep the same relational model. Move to Postgres (Supabase), add indexes on rost
 
 ### 8. If you had one more week?
 
-Role-based access (ops manager vs pod lead) with Clerk or Supabase Auth, durable hosted Postgres, approval workflow for published changes, and fairer weekly-off distribution across pods.
+The next work is to baseline the existing database under Prisma Migrate, add organization scoping and employee lifecycle fields, then expand the scheduler to effective-dated assignments, shifts, and weekday/date-specific coverage requirements. Immutable roster versions, audit history, leave balances, notifications, and fairness constraints follow. See the production model roadmap for the SQL-to-Prisma assessment.
 
 ## Deploy notes
 
 1. Push to GitHub.
 2. Import the repo on [Vercel](https://vercel.com).
-3. Set `DATABASE_URL` — for a quick demo, SQLite seeded at build works for **read** demos; for durable writes after deploy, switch Prisma `provider` to `postgresql` and use a Supabase connection string.
-4. Build command: `npm run build` (seeds sample data including the Dec 2026 roster).
+3. Set `DATABASE_URL`, Clerk production keys, `NEXT_PUBLIC_APP_URL`, and a securely bootstrapped admin account.
+4. Build command: `npm run build`. Apply reviewed migrations separately; do not seed, push schema, or reset the database as part of the production build.
 
 ## Submission checklist
 

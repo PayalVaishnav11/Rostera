@@ -37,6 +37,33 @@ enum ConflictSeverity {
   SOFT
 }
 
+enum AppRole {
+  ADMIN
+  POD_LEAD
+  EMPLOYEE
+}
+
+enum LeaveRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+model AppUser {
+  id                    String         @id @default(cuid())
+  clerkUserId           String?        @unique
+  email                 String         @unique
+  role                  AppRole        @default(EMPLOYEE)
+  employeeId            String?        @unique
+  employee              Employee?      @relation(fields: [employeeId], references: [id], onDelete: SetNull)
+  leaveRequests         LeaveRequest[] @relation("LeaveRequester")
+  reviewedLeaveRequests LeaveRequest[] @relation("LeaveReviewer")
+  isActive              Boolean        @default(true)
+  createdAt             DateTime       @default(now())
+  updatedAt             DateTime       @updatedAt
+}
+
 model Pod {
   id        String     @id @default(cuid())
   name      String     @unique
@@ -57,7 +84,31 @@ model Employee {
   assignments        Assignment[]
   availability       Availability[]
   rosterDays         RosterDay[]
+  appUser            AppUser?
+  leaveRequests      LeaveRequest[]
   createdAt          DateTime       @default(now())
+}
+
+model LeaveRequest {
+  id           String             @id @default(cuid())
+  employeeId   String
+  requesterId  String
+  reviewerId   String?
+  startDate    String
+  endDate      String
+  kind         AvailabilityKind   @default(LEAVE)
+  status       LeaveRequestStatus @default(PENDING)
+  reason       String?
+  decisionNote String?
+  decidedAt    DateTime?
+  employee     Employee           @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  requester    AppUser            @relation("LeaveRequester", fields: [requesterId], references: [id], onDelete: Restrict)
+  reviewer     AppUser?           @relation("LeaveReviewer", fields: [reviewerId], references: [id], onDelete: SetNull)
+  createdAt    DateTime           @default(now())
+  updatedAt    DateTime           @updatedAt
+
+  @@index([employeeId, startDate, endDate])
+  @@index([status, startDate])
 }
 
 model Brand {

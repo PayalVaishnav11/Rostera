@@ -1,7 +1,10 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
+import { AppRole } from "@prisma/client";
+import { requireAppRole } from "@/lib/access";
 
 export async function GET(request: Request) {
+  await requireAppRole(AppRole.ADMIN);
   const { searchParams } = new URL(request.url);
   const year = Number(searchParams.get("year") || 2026);
   const month = Number(searchParams.get("month") || 12);

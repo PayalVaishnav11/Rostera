@@ -11,7 +11,9 @@ const nextConfig: NextConfig = {
         as: "*.css",
       },
     },
+
   },
+  devIndicators: false,
 };
 
 export default nextConfig;
