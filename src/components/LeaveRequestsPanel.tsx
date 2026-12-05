@@ -20,16 +20,19 @@ export function LeaveRequestsPanel({
     role,
     year,
     month,
+    canRequest = true,
 }: {
     requests: LeaveRequestRow[];
     role: AppRole;
     year: number;
     month: number;
+    canRequest?: boolean;
 }) {
     const canReview = role === "ADMIN" || role === "POD_LEAD";
 
     return (
         <div className="space-y-5">
+            {canRequest && (
             <form action={createLeaveRequestAction} className="rounded-xl border border-stone-200 bg-white p-5 shadow-sm">
                 <div>
                     <h3 className="font-semibold text-stone-900">Request time off</h3>
@@ -60,6 +63,7 @@ export function LeaveRequestsPanel({
                     <button className="rounded-lg bg-stone-900 px-4 py-2.5 text-sm font-medium text-white hover:bg-stone-800">Submit request</button>
                 </div>
             </form>
+            )}
 
             <section className="overflow-hidden rounded-xl border border-stone-200 bg-white shadow-sm">
                 <div className="flex items-center justify-between border-b border-stone-200 px-4 py-3">

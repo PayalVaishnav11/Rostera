@@ -34,7 +34,6 @@ Unauthenticated data API calls return `401`; an authenticated but unauthorized o
 | PATCH | `/api/v1/roster-days` | Admin or in-scope pod lead | Change one employee/day and revalidate |
 | GET, POST | `/api/v1/leave-requests` | Scoped read; signed-in submit | List or submit leave/comp-off requests |
 | PATCH | `/api/v1/leave-requests/{id}` | Admin or in-scope pod lead | Approve or reject a pending request |
-| POST | `/api/v1/invitations` | Admin | Invite user and assign app role |
 | GET | `/api/v1/openapi.json` | Public schema only | Import API into Postman |
 
 ## Examples

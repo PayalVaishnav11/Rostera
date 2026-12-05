@@ -23,62 +23,64 @@ const appUserInclude = {
     },
 } as const;
 
-export async function resolveAppUserByClerkId(userId: string): Promise<AuthenticatedAppUser | null> {
-    const appUser = await prisma.appUser.findUnique({
+async function ensureAdminAppUser(userId: string): Promise<AuthenticatedAppUser | null> {
+    const existing = await prisma.appUser.findUnique({
         where: { clerkUserId: userId },
         include: appUserInclude,
     });
-    return appUser?.isActive ? appUser : null;
-}
-
-export async function resolveAppUser(): Promise<AuthenticatedAppUser | null> {
-    const { userId } = await auth();
-    if (!userId) return null;
+    if (existing) {
+        if (!existing.isActive) return null;
+        if (existing.role !== AppRole.ADMIN) {
+            return prisma.appUser.update({
+                where: { id: existing.id },
+                data: { role: AppRole.ADMIN },
+                include: appUserInclude,
+            });
+        }
+        return existing;
+    }
 
     const client = await clerkClient();
     const identity = await client.users.getUser(userId);
-    const email = identity.emailAddresses.find(
-        (address) => address.id === identity.primaryEmailAddressId,
-    );
+    const email =
+        identity.emailAddresses.find(
+            (address) => address.id === identity.primaryEmailAddressId,
+        ) ?? identity.emailAddresses[0];
     if (!email || email.verification?.status !== "verified") {
         return null;
     }
 
     const normalizedEmail = email.emailAddress.toLowerCase();
-    const bootstrapEmail = process.env.CLERK_BOOTSTRAP_ADMIN_EMAIL?.toLowerCase();
-
-    let appUser = await prisma.appUser.findUnique({ where: { clerkUserId: userId }, include: appUserInclude });
-
-    if (!appUser && bootstrapEmail && normalizedEmail === bootstrapEmail) {
-        const emailMapping = await prisma.appUser.findUnique({
-            where: { email: normalizedEmail },
-        });
-        if (emailMapping) return null;
-
-        appUser = await prisma.appUser.create({
-            data: {
-                clerkUserId: userId,
-                email: normalizedEmail,
-                role: AppRole.ADMIN,
-            },
+    const byEmail = await prisma.appUser.findUnique({
+        where: { email: normalizedEmail },
+    });
+    if (byEmail) {
+        if (!byEmail.isActive) return null;
+        return prisma.appUser.update({
+            where: { id: byEmail.id },
+            data: { clerkUserId: userId, role: AppRole.ADMIN },
             include: appUserInclude,
         });
     }
 
-    if (!appUser) {
-        const invitation = await prisma.appUser.findUnique({
-            where: { email: normalizedEmail },
-        });
-        if (!invitation || invitation.clerkUserId || !invitation.isActive) return null;
+    return prisma.appUser.create({
+        data: {
+            clerkUserId: userId,
+            email: normalizedEmail,
+            role: AppRole.ADMIN,
+        },
+        include: appUserInclude,
+    });
+}
 
-        appUser = await prisma.appUser.update({
-            where: { id: invitation.id },
-            data: { clerkUserId: userId },
-            include: appUserInclude,
-        });
-    }
+export async function resolveAppUserByClerkId(userId: string): Promise<AuthenticatedAppUser | null> {
+    return ensureAdminAppUser(userId);
+}
 
-    return appUser.isActive ? appUser : null;
+export async function resolveAppUser(): Promise<AuthenticatedAppUser | null> {
+    const { userId } = await auth();
+    if (!userId) return null;
+    return ensureAdminAppUser(userId);
 }
 
 export async function requireAppUser(): Promise<AuthenticatedAppUser> {

@@ -91,11 +91,11 @@ export function Nav({ current, role }: { current?: string; role: AppRole }) {
         <div className="flex h-16 items-center border-b border-stone-200 px-5">
           <Link href="/" className="flex items-center gap-3">
             <span className="grid h-9 w-9 place-items-center rounded-xl bg-teal-800 text-sm font-bold text-white shadow-sm">
-              DS
+              R
             </span>
             <div>
               <div className="font-semibold leading-none text-stone-900">
-                DataStraw
+                Rostera
               </div>
               <div className="mt-1 text-[10px] font-medium uppercase tracking-[0.16em] text-stone-500">
                 Smart Roster
@@ -172,9 +172,9 @@ export function Nav({ current, role }: { current?: string; role: AppRole }) {
           className="flex items-center gap-2 font-semibold text-stone-900"
         >
           <span className="grid h-8 w-8 place-items-center rounded-lg bg-teal-800 text-xs text-white">
-            DS
+            R
           </span>
-          DataStraw
+          Rostera
         </Link>
         <nav className="flex gap-1 text-xs">
           {[

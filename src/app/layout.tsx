@@ -15,7 +15,7 @@ const mono = IBM_Plex_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "DataStraw Smart Roster",
+  title: "Rostera · Smart Roster",
   description:
     "Coverage-first roster management across brands, processes, and pods",
 };

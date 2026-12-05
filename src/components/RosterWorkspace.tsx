@@ -105,7 +105,7 @@ export function RosterWorkspace(props: RosterWorkspaceProps) {
                 <ConflictWorkspace year={year} month={month} roster={roster} admin={admin} />
             )}
             {workspace === "changes" && (
-                <ChangesWorkspace year={year} month={month} role={role} employeeName={employeeName} employees={employees} requests={leaveRequests} />
+                <ChangesWorkspace year={year} month={month} role={role} employeeId={props.employeeId} employeeName={employeeName} employees={employees} requests={leaveRequests} />
             )}
         </main>
     );
@@ -192,8 +192,8 @@ function ConflictWorkspace({ year, month, roster, admin }: { year: number; month
     return <section className="mt-6"><div className="mb-4"><h2 className="text-lg font-semibold text-stone-900">Conflict review</h2><p className="mt-1 text-sm text-stone-500">Review coverage gaps and preference notes separately from the detailed schedule.</p></div>{roster ? <ConflictPanel conflicts={roster.conflicts} /> : <EmptyRosterState title="Nothing to review yet" detail="Conflict checks appear after a roster has been generated for this month." admin={admin} year={year} month={month} />}{admin && roster?.status === "DRAFT" && <form className="mt-5" action={publish}><button className="rounded-lg bg-teal-800 px-4 py-2.5 text-sm font-medium text-white hover:bg-teal-900">Publish roster</button></form>}</section>;
 }
 
-function ChangesWorkspace({ year, month, role, employeeName, employees, requests }: { year: number; month: number; role: AppRole; employeeName: string | null; employees: RosterEmployee[]; requests: RosterWorkspaceProps["leaveRequests"] }) {
-    return <section className="mt-6 max-w-3xl"><div className="mb-4"><h2 className="text-lg font-semibold text-stone-900">{role === AppRole.EMPLOYEE ? "My availability" : "Availability changes"}</h2><p className="mt-1 text-sm text-stone-500">{role === AppRole.EMPLOYEE ? `Submit and track leave requests${employeeName ? ` for ${employeeName}` : ""}.` : "Review leave requests or record an operational availability change."}</p></div><LeaveRequestsPanel requests={requests} role={role} year={year} month={month} />{role !== AppRole.EMPLOYEE && <div className="mt-5"><ChangeDemo year={year} month={month} employees={employees.map((employee) => ({ id: employee.id, name: employee.name }))} /></div>}</section>;
+function ChangesWorkspace({ year, month, role, employeeId, employeeName, employees, requests }: { year: number; month: number; role: AppRole; employeeId: string | null; employeeName: string | null; employees: RosterEmployee[]; requests: RosterWorkspaceProps["leaveRequests"] }) {
+    return <section className="mt-6 max-w-3xl"><div className="mb-4"><h2 className="text-lg font-semibold text-stone-900">{role === AppRole.EMPLOYEE ? "My availability" : "Availability changes"}</h2><p className="mt-1 text-sm text-stone-500">{role === AppRole.EMPLOYEE ? `Submit and track leave requests${employeeName ? ` for ${employeeName}` : ""}.` : "Review leave requests or record an operational availability change."}</p></div><LeaveRequestsPanel requests={requests} role={role} year={year} month={month} canRequest={Boolean(employeeId)} />{role !== AppRole.EMPLOYEE && <div className="mt-5"><ChangeDemo year={year} month={month} employees={employees.map((employee) => ({ id: employee.id, name: employee.name }))} /></div>}</section>;
 }
 
 function RosterFilter({ year, month, workspace, view, pods, brands, processes, employees, selectedPodId, selectedBrandId, selectedProcessId, selectedEmployeeId, podLocked }: { year: number; month: number; workspace: string; view: View; pods: RosterBundle["pods"]; brands: RosterBundle["brands"]; processes: RosterBundle["processes"]; employees: RosterBundle["employees"]; selectedPodId?: string; selectedBrandId?: string; selectedProcessId?: string; selectedEmployeeId?: string; podLocked: boolean }) {

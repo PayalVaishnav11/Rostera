@@ -1,8 +1,11 @@
+import { auth } from "@clerk/nextjs/server";
 import { AppRole } from "@prisma/client";
+import { redirect } from "next/navigation";
 import { Nav } from "@/components/Nav";
 import { DashboardWorkspace } from "@/components/DashboardWorkspace";
+import { ProductLanding } from "@/components/ProductLanding";
 import { prisma } from "@/lib/db";
-import { requireAppUser } from "@/lib/access";
+import { resolveAppUser } from "@/lib/access";
 
 const DEFAULT_YEAR = 2026;
 const DEFAULT_MONTH = 12;
@@ -16,7 +19,27 @@ export default async function HomePage({
 }: {
     searchParams: Promise<DashboardSearch>;
 }) {
-    const appUser = await requireAppUser();
+    const { userId } = await auth();
+    if (!userId) {
+        let stats = { employees: 34, brands: 16, pods: 4, processes: 5 };
+        try {
+            const [employees, brands, pods, processes] = await Promise.all([
+                prisma.employee.count(),
+                prisma.brand.count(),
+                prisma.pod.count(),
+                prisma.process.count(),
+            ]);
+            if (employees > 0 || brands > 0) {
+                stats = { employees, brands, pods, processes };
+            }
+        } catch {
+            // Fall back to default showcase counts if database is unavailable.
+        }
+        return <ProductLanding stats={stats} />;
+    }
+
+    const appUser = await resolveAppUser();
+    if (!appUser) redirect("/pending-access");
     const params = await searchParams;
     const requestedYear = Number(params.year);
     const requestedMonth = Number(params.month);

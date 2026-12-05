@@ -1,5 +1,4 @@
 import Link from "next/link";
-import { AppRole } from "@prisma/client";
 import { CalendarDays, Clock3, Link2, SlidersHorizontal, Sparkles, UsersRound } from "lucide-react";
 import {
     createAssignmentAction,
@@ -10,7 +9,6 @@ import {
     createLeaveAction,
     createProcessAction,
     deleteAssignmentAction,
-    inviteAppUserAction,
     syncIndiaHolidaysAction,
 } from "@/app/actions";
 import { WEEKDAY_NAMES } from "@/lib/dates";
@@ -25,7 +23,6 @@ type SetupData = {
         podId: string | null;
         preferredWeeklyOff: number;
         pod: { id: string; name: string } | null;
-        appUser: { isActive: boolean; clerkUserId: string | null } | null;
         _count: { assignments: number };
     }>;
     pods: Array<{ id: string; name: string; lead: { name: string } | null }>;
@@ -35,7 +32,6 @@ type SetupData = {
     holidays: Array<{ id: string; date: string; name: string }>;
     leaves: Array<{ id: string; date: string; kind: string; note: string | null; employee: { name: string } }>;
     assignments: Array<{ id: string; employee: { name: string; podId: string | null }; brandProcess: { brand: { name: string }; process: { code: string } } }>;
-    appUsers: Array<{ id: string; email: string; role: AppRole; employee: { name: string } | null; isActive: boolean; clerkUserId: string | null }>;
 };
 
 type SetupProps = SetupData & {
@@ -54,7 +50,6 @@ export function SetupWorkspace({
     holidays,
     leaves,
     assignments,
-    appUsers,
 }: SetupProps) {
     return (
         <div className="min-h-screen bg-[#f3efe7]">
@@ -89,7 +84,7 @@ export function SetupWorkspace({
                     ))}
                 </div>
 
-                {tab === "workforce" && <WorkforceSection employees={employees} pods={pods} brands={brands} processes={processes} appUsers={appUsers} />}
+                {tab === "workforce" && <WorkforceSection employees={employees} pods={pods} brands={brands} processes={processes} />}
                 {tab === "coverage" && <CoverageSection section={section} employees={employees} pods={pods} brands={brands} processes={processes} brandProcesses={brandProcesses} assignments={assignments} />}
                 {tab === "availability" && <AvailabilitySection section={section} employees={employees} holidays={holidays} leaves={leaves} />}
             </main>
@@ -97,7 +92,7 @@ export function SetupWorkspace({
     );
 }
 
-function WorkforceSection({ employees, pods, brands, processes, appUsers }: Pick<SetupData, "employees" | "pods" | "brands" | "processes" | "appUsers">) {
+function WorkforceSection({ employees, pods, brands, processes }: Pick<SetupData, "employees" | "pods" | "brands" | "processes">) {
     return (
         <div className="space-y-5">
             <Section title="Pods" eyebrow="Team structure" id="pods">
@@ -106,7 +101,7 @@ function WorkforceSection({ employees, pods, brands, processes, appUsers }: Pick
                 </ul>
             </Section>
 
-            <Section title="Add employee" eyebrow="Workforce" id="employees" description="Add a roster record first. You can invite them to sign in separately below.">
+            <Section title="Add employee" eyebrow="Workforce" id="employees" description="Add a team member to pods and brand-process schedules.">
                 <SetupActionForm action={createEmployeeAction} successMessage="Employee added to the workforce." submitLabel="Add employee" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-[1.4fr_1fr_1fr_1fr_auto]" buttonClassName="inline-flex min-h-10 items-center justify-center gap-2 self-end rounded-lg bg-stone-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-stone-800 disabled:opacity-60">
                     <input name="name" required placeholder="Full name" className="rounded-lg border border-stone-300 bg-white px-3 py-2.5 text-sm" />
                     <input name="role" defaultValue="Associate" aria-label="Job title" className="rounded-lg border border-stone-300 bg-white px-3 py-2.5 text-sm" />
@@ -115,7 +110,7 @@ function WorkforceSection({ employees, pods, brands, processes, appUsers }: Pick
                 </SetupActionForm>
             </Section>
 
-            <EmployeeDirectory employees={employees.map((employee) => ({ id: employee.id, name: employee.name, role: employee.role, podName: employee.pod?.name ?? null, preferredWeeklyOff: employee.preferredWeeklyOff, assignments: employee._count.assignments, accountStatus: employee.appUser ? employee.appUser.isActive ? employee.appUser.clerkUserId ? "Active" : "Invitation pending" : "Disabled" : null }))} />
+            <EmployeeDirectory employees={employees.map((employee) => ({ id: employee.id, name: employee.name, role: employee.role, podName: employee.pod?.name ?? null, preferredWeeklyOff: employee.preferredWeeklyOff, assignments: employee._count.assignments }))} />
 
             <div className="grid gap-4 xl:grid-cols-2">
                 <Section title="Add brand" eyebrow="Clients" description={`${brands.length} brands configured`}>
@@ -127,15 +122,6 @@ function WorkforceSection({ employees, pods, brands, processes, appUsers }: Pick
                     <div className="mt-4 flex flex-wrap gap-1.5">{processes.map((process) => <span key={process.id} className="rounded-full border border-stone-200 bg-white px-2.5 py-1 text-[11px] text-stone-600"><strong>{process.code}</strong> · {process.name}</span>)}</div>
                 </Section>
             </div>
-
-            <Section title="Invite and assign access" eyebrow="Accounts" description="Only invite people who need to sign in. Existing roster employees do not require accounts.">
-                <SetupActionForm action={inviteAppUserAction} successMessage="Invitation sent. The account will activate when the invite is accepted." submitLabel="Send invitation" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-[1.2fr_1fr_1.2fr_auto]" buttonClassName="inline-flex min-h-10 items-center justify-center gap-2 self-end rounded-lg bg-teal-800 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-900">
-                    <input type="email" name="email" required placeholder="name@company.com" className="rounded-lg border border-stone-300 bg-white px-3 py-2.5 text-sm" />
-                    <select name="role" required defaultValue="EMPLOYEE" className="rounded-lg border border-stone-300 bg-white px-3 py-2.5 text-sm"><option value="EMPLOYEE">Employee</option><option value="POD_LEAD">Pod lead</option><option value="ADMIN">Company admin</option></select>
-                    <select name="employeeId" defaultValue="" className="rounded-lg border border-stone-300 bg-white px-3 py-2.5 text-sm"><option value="">Link employee record</option>{employees.map((employee) => <option key={employee.id} value={employee.id}>{employee.name}</option>)}</select>
-                </SetupActionForm>
-                <div className="mt-5 max-h-80 overflow-auto rounded-xl border border-stone-200 bg-white"><table className="min-w-full text-left text-xs"><thead className="sticky top-0 bg-stone-50 text-stone-600"><tr><th className="px-3 py-2">Account</th><th className="px-3 py-2">Role</th><th className="px-3 py-2">Employee</th><th className="px-3 py-2">Status</th></tr></thead><tbody>{appUsers.map((account) => <tr key={account.id} className="border-t border-stone-100"><td className="px-3 py-2">{account.email}</td><td className="px-3 py-2">{account.role.replaceAll("_", " ")}</td><td className="px-3 py-2">{account.employee?.name ?? "—"}</td><td className="px-3 py-2">{!account.isActive ? "Disabled" : account.clerkUserId ? "Active" : "Invitation pending"}</td></tr>)}</tbody></table></div>
-            </Section>
         </div>
     );
 }

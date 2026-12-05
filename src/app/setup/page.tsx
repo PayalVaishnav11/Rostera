@@ -18,11 +18,10 @@ export default async function SetupPage({
 }) {
   const appUser = await requireAppRole(AppRole.ADMIN);
   const params = await searchParams;
-  const [employees, pods, brands, processes, brandProcesses, holidays, leaves, assignments, appUsers] = await Promise.all([
+  const [employees, pods, brands, processes, brandProcesses, holidays, leaves, assignments] = await Promise.all([
     prisma.employee.findMany({
       include: {
         pod: true,
-        appUser: { select: { isActive: true, clerkUserId: true } },
         _count: { select: { assignments: true } },
       },
       orderBy: { name: "asc" },
@@ -46,10 +45,6 @@ export default async function SetupPage({
       },
       orderBy: { employee: { name: "asc" } },
     }),
-    prisma.appUser.findMany({
-      include: { employee: true },
-      orderBy: { email: "asc" },
-    }),
   ]);
 
   return (
@@ -66,7 +61,6 @@ export default async function SetupPage({
         holidays={holidays}
         leaves={leaves}
         assignments={assignments}
-        appUsers={appUsers}
       />
     </>
   );

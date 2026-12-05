@@ -10,7 +10,6 @@ type EmployeeRow = {
     podName: string | null;
     preferredWeeklyOff: number;
     assignments: number;
-    accountStatus: string | null;
 };
 
 type AssignmentRow = {
@@ -59,7 +58,7 @@ export function EmployeeDirectory({ employees }: { employees: EmployeeRow[] }) {
             <div className="max-h-105 overflow-auto">
                 <table className="min-w-full text-left text-sm">
                     <thead className="sticky top-0 z-10 bg-stone-50 text-[11px] uppercase tracking-wide text-stone-500">
-                        <tr><th className="px-4 py-3 font-semibold">Employee</th><th className="px-4 py-3 font-semibold">Pod</th><th className="px-4 py-3 font-semibold">Weekly off</th><th className="px-4 py-3 text-right font-semibold">Assignments</th><th className="px-4 py-3 font-semibold">Login</th></tr>
+                        <tr><th className="px-4 py-3 font-semibold">Employee</th><th className="px-4 py-3 font-semibold">Pod</th><th className="px-4 py-3 font-semibold">Weekly off</th><th className="px-4 py-3 text-right font-semibold">Assignments</th></tr>
                     </thead>
                     <tbody className="divide-y divide-stone-100">
                         {filtered.map((employee) => (
@@ -73,10 +72,9 @@ export function EmployeeDirectory({ employees }: { employees: EmployeeRow[] }) {
                                 <td className="px-4 py-3 text-stone-600">{employee.podName ?? <span className="text-stone-400">Unassigned</span>}</td>
                                 <td className="px-4 py-3 text-stone-600">{weekdays[employee.preferredWeeklyOff]}</td>
                                 <td className="px-4 py-3 text-right tabular-nums text-stone-700">{employee.assignments}</td>
-                                <td className="px-4 py-3"><span className={`inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-[10px] font-semibold ${employee.accountStatus === "Active" ? "bg-emerald-50 text-emerald-800" : employee.accountStatus === "Invitation pending" ? "bg-amber-50 text-amber-900" : "bg-stone-100 text-stone-500"}`}><span className="h-1.5 w-1.5 rounded-full bg-current" />{employee.accountStatus ?? "No login"}</span></td>
                             </tr>
                         ))}
-                        {filtered.length === 0 && <tr><td colSpan={5} className="px-4 py-10 text-center text-sm text-stone-500">No employees match this search.</td></tr>}
+                        {filtered.length === 0 && <tr><td colSpan={4} className="px-4 py-10 text-center text-sm text-stone-500">No employees match this search.</td></tr>}
                     </tbody>
                 </table>
             </div>

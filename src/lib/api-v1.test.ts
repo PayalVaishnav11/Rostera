@@ -47,7 +47,7 @@ describe("resource REST routes and shared auth", () => {
     expect(mocks.employeeCreate).not.toHaveBeenCalled();
   });
 
-  it("resolves a valid Clerk Bearer token to its DataStraw app role", async () => {
+  it("resolves a valid Clerk Bearer token to its Rostera app role", async () => {
     mocks.verifyToken.mockResolvedValue({ sub: "clerk_admin" });
     mocks.resolveAppUserByClerkId.mockResolvedValue({ id: "admin", role: AppRole.ADMIN });
     const response = await withApiUser(new Request("http://localhost/api/v1/me", { headers: { authorization: "Bearer valid-token" } }), async (user) => Response.json({ role: user.role }));

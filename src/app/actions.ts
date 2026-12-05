@@ -9,7 +9,6 @@ import {
 import { prisma } from "@/lib/db";
 import { AppRole, AvailabilityKind, LeaveRequestStatus } from "@prisma/client";
 import { canAccessEmployee, requireAppRole } from "@/lib/access";
-import { clerkClient } from "@clerk/nextjs/server";
 import { revalidateRosterFromCurrentState } from "@/lib/roster-service";
 import { syncIndiaHolidayCalendar } from "@/lib/holiday-calendar";
 
@@ -184,63 +183,6 @@ export async function createProcessAction(formData: FormData) {
     create: { name, code },
     update: { name },
   });
-  revalidatePath("/setup");
-}
-
-export async function inviteAppUserAction(formData: FormData) {
-  await requireAppRole(AppRole.ADMIN);
-
-  const email = String(formData.get("email") || "").trim().toLowerCase();
-  const role = String(formData.get("role") || "") as AppRole;
-  const employeeId = String(formData.get("employeeId") || "") || null;
-  if (!/^\S+@\S+\.\S+$/.test(email)) throw new Error("Enter a valid email address.");
-  if (!Object.values(AppRole).includes(role)) throw new Error("Choose a valid role.");
-  if (role !== AppRole.ADMIN && !employeeId) {
-    throw new Error("Link pod leads and employees to an employee record.");
-  }
-
-  let employee = null;
-  if (employeeId) {
-    employee = await prisma.employee.findUnique({
-      where: { id: employeeId },
-      select: { id: true, podId: true },
-    });
-    if (!employee) throw new Error("The selected employee no longer exists.");
-  }
-
-  if (role === AppRole.POD_LEAD) {
-    const ledPod = await prisma.pod.findFirst({ where: { leadId: employeeId } });
-    if (!ledPod || ledPod.id !== employee?.podId) {
-      throw new Error("Assign this employee as the lead of their own pod before inviting them.");
-    }
-  }
-
-  const existing = await prisma.appUser.findUnique({ where: { email } });
-  if (existing?.clerkUserId) throw new Error("This email already has an application account.");
-  if (employeeId) {
-    const linked = await prisma.appUser.findFirst({ where: { employeeId, NOT: { email } } });
-    if (linked) throw new Error("This employee is already linked to another account.");
-  }
-
-  const pending = existing
-    ? await prisma.appUser.update({
-      where: { id: existing.id },
-      data: { role, employeeId, isActive: true },
-    })
-    : await prisma.appUser.create({ data: { email, role, employeeId } });
-
-  try {
-    const client = await clerkClient();
-    await client.invitations.createInvitation({
-      emailAddress: email,
-      redirectUrl: `${process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000"}/sign-up`,
-      ignoreExisting: true,
-    });
-  } catch (error) {
-    if (!existing) await prisma.appUser.delete({ where: { id: pending.id } });
-    throw error;
-  }
-
   revalidatePath("/setup");
 }
 

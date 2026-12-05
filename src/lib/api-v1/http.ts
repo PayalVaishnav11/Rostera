@@ -58,7 +58,7 @@ export async function withApiUser(
     const claims = await verifyToken(match[1], { secretKey: process.env.CLERK_SECRET_KEY });
     if (!claims.sub) return apiJson({ error: { message: "Invalid Clerk session token." } }, 401);
     const user = await resolveAppUserByClerkId(claims.sub);
-    if (!user) return apiJson({ error: { message: "This Clerk user has no active DataStraw account mapping." } }, 403);
+    if (!user) return apiJson({ error: { message: "This Clerk user has no active Rostera account mapping." } }, 403);
     return await handler(user);
   } catch (error) {
     if (error instanceof ApiError) return errorResponse(error);

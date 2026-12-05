@@ -1,4 +1,4 @@
-# Smart Roster Management System
+# Rostera — Smart Roster Management System
 
 Coverage-first monthly roster planner for a multi-brand CX / operations team. Built for the DataStraw internship assessment.
 
@@ -16,16 +16,14 @@ Coverage-first monthly roster planner for a multi-brand CX / operations team. Bu
 - Revalidates affected existing rosters when approved leave is recorded
 - Exports the roster as CSV
 
-## Authentication and first admin
+## Authentication and Admin access
 
-Clerk manages identity and sessions. App roles and employee links are stored in PostgreSQL. New accounts must be invited by a company admin; direct signup links without a Clerk invitation ticket are redirected to sign-in.
+Clerk manages identity and sessions. Anyone who signs up or signs in with a verified email is automatically provisioned with the **Admin** role (`ADMIN`) and full access to the application.
 
 1. Run Clerk's official initializer once: `npx -y clerk@latest init`. Keep the credentials it writes to `.env` private.
 2. Set `DATABASE_URL` to a PostgreSQL connection string and `NEXT_PUBLIC_APP_URL` to the app origin.
-3. Set `CLERK_BOOTSTRAP_ADMIN_EMAIL` to the verified email of the first admin account.
-4. Sign in with that Clerk account once. The app creates its admin mapping. Remove `CLERK_BOOTSTRAP_ADMIN_EMAIL` after bootstrapping.
-5. In Setup → Workforce, invite users and assign their role and employee record. A pod-lead account must be linked to the employee currently leading that employee's pod.
-6. Configure Clerk for invitation-only signup in the Clerk dashboard as well. The app rejects direct signup routes, but provider-level restriction is also required.
+3. Ensure public sign-up is enabled in your Clerk dashboard if you previously configured invitation-only mode.
+4. Visit `/sign-up` (only Admin accounts exist) or `/sign-in` to access the application.
 
 The production-oriented data-model assessment and staged adoption plan for `public/roster_schema.sql` is documented in [docs/production-model-roadmap.md](docs/production-model-roadmap.md).
 
@@ -71,7 +69,7 @@ Browser UI  →  Next.js Server Actions  →  Prisma  →  SQLite / Postgres
                  lib/scheduler.ts (pure coverage engine)
 ```
 
-There is no separate FastAPI service. Authenticated application routes are protected by Clerk; an invited user must also have an active app-role mapping. Production reviewer access therefore requires an explicitly provisioned demo account.
+There is no separate FastAPI service. Authenticated application routes are protected by Clerk, and every verified signed-in user receives the `ADMIN` role to manage the roster and workforce setup.
 
 ## How you think (assessment answers)
 
@@ -118,7 +116,7 @@ The next work is to baseline the existing database under Prisma Migrate, add org
 
 1. Push to GitHub.
 2. Import the repo on [Vercel](https://vercel.com).
-3. Set `DATABASE_URL`, Clerk production keys, `NEXT_PUBLIC_APP_URL`, and a securely bootstrapped admin account.
+3. Set `DATABASE_URL`, Clerk production keys, and `NEXT_PUBLIC_APP_URL`.
 4. Build command: `npm run build`. Apply reviewed migrations separately; do not seed, push schema, or reset the database as part of the production build.
 
 ## Submission checklist
