@@ -29,6 +29,8 @@ Clerk manages identity and sessions. App roles and employee links are stored in 
 
 The production-oriented data-model assessment and staged adoption plan for `public/roster_schema.sql` is documented in [docs/production-model-roadmap.md](docs/production-model-roadmap.md).
 
+The authenticated REST endpoints and Postman setup are documented in [docs/rest-api.md](docs/rest-api.md). Import `/api/v1/openapi.json` in Postman to create a collection.
+
 ## Quick start
 
 ```bash
