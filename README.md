@@ -1,130 +1,276 @@
-# Rostera — Smart Roster Management System
+# Rostera – Smart Workforce & Roster Management
 
-Coverage-first monthly roster planner for a multi-brand CX / operations team. Built for the DataStraw internship assessment.
+**Intelligent workforce scheduling for multi-brand operations.**
 
-**Stack:** Next.js 16 (App Router) + TypeScript · Prisma 7 · PostgreSQL with `pg` adapter · Clerk · Tailwind · Vitest
+Rostera is a workforce and roster management platform designed to simplify employee scheduling across multiple brands, operational processes, and teams. It helps operations teams organize their workforce, manage employee availability, configure operating calendars, generate monthly rosters, and identify staffing gaps before schedules are finalized.
 
-## What it does
+The platform is being developed as a multi-tenant SaaS application, allowing independent organizations to manage their workforce within isolated company workspaces.
 
-- Maintains employees, pods, brands, processes, assignments, holidays, and leave in the database
-- Separates **brand-process operating calendars** from **employee availability**
-- Generates a monthly roster with coverage-first weekly offs
-- Detects hard coverage gaps and soft preference violations, with backup suggestions
-- Supports company / pod / brand / process / employee views
-- Provides company-admin, pod-lead, and employee roles with server-side authorization
-- Lets employees request leave/comp-off and allows admins or their pod lead to review it
-- Revalidates affected existing rosters when approved leave is recorded
-- Exports the roster as CSV
+---
 
-## Authentication and Admin access
+## Table of Contents
 
-Clerk manages identity and sessions. Anyone who signs up or signs in with a verified email is automatically provisioned with the **Admin** role (`ADMIN`) and full access to the application.
+- [Overview](#overview)
+- [Key Capabilities](#key-capabilities)
+- [How Rostera Works](#how-rostera-works)
+- [User Roles](#user-roles)
+- [Multi-Tenant Architecture](#multi-tenant-architecture)
+- [Technology Stack](#technology-stack)
+- [Project Structure](#project-structure)
+- [Getting Started](#getting-started)
+- [Environment Variables](#environment-variables)
+- [Database Architecture](#database-architecture)
+- [Development Roadmap](#development-roadmap)
+- [Contributing](#contributing)
+- [License](#license)
 
-1. Run Clerk's official initializer once: `npx -y clerk@latest init`. Keep the credentials it writes to `.env` private.
-2. Set `DATABASE_URL` to a PostgreSQL connection string and `NEXT_PUBLIC_APP_URL` to the app origin.
-3. Ensure public sign-up is enabled in your Clerk dashboard if you previously configured invitation-only mode.
-4. Visit `/sign-up` (only Admin accounts exist) or `/sign-in` to access the application.
+---
 
-The production-oriented data-model assessment and staged adoption plan for `public/roster_schema.sql` is documented in [docs/production-model-roadmap.md](docs/production-model-roadmap.md).
+## Overview
 
-The authenticated REST endpoints and Postman setup are documented in [docs/rest-api.md](docs/rest-api.md). Import `/api/v1/openapi.json` in Postman to create a collection.
+Managing employee schedules across multiple brands and operational processes can become complicated when each brand follows different working calendars, staffing requirements, and availability rules.
 
-## Quick start
+Traditional spreadsheet-based scheduling often makes it difficult to:
+
+- Maintain adequate staffing across all operational processes.
+- Coordinate employees working across multiple brands.
+- Account for weekly offs, public holidays, and planned leaves.
+- Identify scheduling conflicts and uncovered shifts.
+- Handle last-minute employee availability changes.
+- Maintain consistent visibility across teams and departments.
+
+Rostera aims to address these challenges through a centralized, rules-driven workforce scheduling system.
+
+## Key Capabilities
+
+### 1. Workforce Management
+- Maintain employee profiles and employment information.
+- Organize employees into operational pods.
+- Assign pod leads and manage team structures.
+- Configure employee working preferences and capacity limits.
+- Track employee availability.
+
+### 2. Multi-Brand & Process Management
+- Manage multiple client brands within a company workspace.
+- Configure operational processes for each brand.
+- Define minimum staffing requirements.
+- Support employees assigned to multiple brands and processes.
+- Maintain employee training and authorization eligibility.
+
+### 3. Operating Calendar Management
+- Configure brand-specific operating calendars.
+- Support different weekly operating schedules.
+- Manage public holidays and date-specific operating rules.
+- Define minimum staffing requirements for specific weekdays or dates.
+
+### 4. Intelligent Roster Generation
+- Generate monthly employee rosters.
+- Consider employee assignments and availability.
+- Account for weekly offs, holidays, approved leaves, and comp-offs.
+- Evaluate staffing requirements across brands and processes.
+- Support employee scheduling preferences and capacity constraints.
+
+### 5. Conflict Detection & Coverage Validation
+- Identify insufficient staffing.
+- Detect uncovered brand/process requirements.
+- Highlight availability and scheduling conflicts.
+- Suggest potential backup employees where eligible.
+- Distinguish mandatory scheduling constraints from employee preferences.
+
+### 6. Roster Management
+- Maintain monthly roster drafts.
+- Support manual schedule adjustments.
+- Track roster changes and their sources.
+- Review conflicts before publishing.
+- Maintain roster history.
+
+---
+
+## How Rostera Works
+
+The platform follows a structured workforce planning workflow.
+
+**Step 1 – Configure**
+
+Set up the organization's workspace, employees, pods, brands, processes, assignments, operating calendars, holidays, and availability.
+
+**Step 2 – Generate**
+
+Select a planning month and prepare a roster using configured staffing requirements and employee scheduling constraints.
+
+**Step 3 – Validate**
+
+Review coverage, identify conflicts, inspect staffing gaps, and evaluate possible resolutions.
+
+**Step 4 – Publish**
+
+Finalize and publish the reviewed roster for employees and operational teams.
+
+---
+
+## User Roles
+
+Rostera is designed around workspace-scoped role-based access control.
+
+| Role | Responsibilities |
+|---|---|
+| Company Admin | Manages the organization's workspace, workforce, brands, processes, assignments, and rosters. |
+| Pod Lead | Manages assigned pods and oversees team scheduling. |
+| Employee | Views personal roster information and relevant availability details. |
+
+Each organization operates within its own workspace. User permissions are associated with their membership in that workspace.
+
+---
+
+## Multi-Tenant Architecture
+
+Rostera follows a shared-application, shared-database multi-tenant architecture.
+
+Each registered organization receives an independent workspace.
+
+For example:
+
+- Organization A → Workspace A
+- Organization B → Workspace B
+- Organization C → Workspace C
+
+Each workspace maintains its own:
+
+- Employees and pods
+- Brands and operational processes
+- Assignments and eligibility records
+- Availability and leave requests
+- Operating calendars and holidays
+- Monthly rosters and conflicts
+
+Tenant isolation is enforced through workspace-scoped data relationships, composite database constraints, and server-side authorization.
+
+The same application and database infrastructure can serve multiple organizations without mixing their operational data.
+
+---
+
+## Technology Stack
+
+| Category | Technologies |
+|---|---|
+| Frontend | Next.js, React, TypeScript |
+| Styling | Tailwind CSS |
+| Authentication | Clerk |
+| Backend | Next.js Server-side APIs |
+| Database | PostgreSQL |
+| ORM | Prisma |
+| Database Adapter | Prisma PostgreSQL Adapter |
+| Date Handling | date-fns |
+| Charts | Recharts |
+| Animations | Framer Motion |
+| Icons | Lucide React |
+| Testing | Vitest |
+| Code Quality | ESLint |
+
+---
+
+## Project Structure
+
+```text
+rostera/
+│
+├── prisma/
+│   ├── schema.prisma
+│   └── seed.ts
+│
+├── public/
+│   └── assets/
+│
+├── src/
+│   ├── app/
+│   │   ├── api/
+│   │   │   └── v1/
+│   │   ├── roster/
+│   │   ├── setup/
+│   │   ├── sign-in/
+│   │   ├── sign-up/
+│   │   └── layout.tsx
+│   │
+│   ├── components/
+│   │
+│   └── lib/
+│       ├── db.ts
+│       ├── access.ts
+│       └── scheduler.ts
+│
+├── prisma.config.ts
+├── package.json
+├── tsconfig.json
+└── README.md
+```
+
+*The structure above represents the main application areas; individual modules may evolve during development.*
+
+---
+
+## Getting Started
+
+Follow these steps to run Rostera locally.
+
+### Prerequisites
+
+Make sure you have installed:
+
+- Node.js (compatible with your Next.js version)
+- npm
+- PostgreSQL
+- A Clerk application for authentication
+
+### 1. Clone the Repository
+
+```bash
+git clone <your-repository-url>
+cd rostera
+```
+
+### 2. Install Dependencies
 
 ```bash
 npm install
-cp .env.example .env
-npx -y clerk@latest init
-npm run db:setup
+```
+
+### 3. Configure Environment Variables
+
+Create a `.env` file in the project root and configure the required environment variables.
+
+```env
+DATABASE_URL="your_postgresql_connection_string"
+
+NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY="your_clerk_publishable_key"
+
+CLERK_SECRET_KEY="your_clerk_secret_key"
+```
+
+Use the credentials from your own PostgreSQL database and Clerk application.
+
+### 4. Generate Prisma Client
+
+```bash
+npx prisma generate
+```
+
+### 5. Synchronize the Database Schema
+
+For a fresh local development database:
+
+```bash
+npx prisma db push
+```
+
+**Note:** `db push` is intended for development schema synchronization. Use a proper migration workflow when preparing production deployments.
+
+### 6. Start the Development Server
+
+```bash
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000).
+Open [http://localhost:3000](http://localhost:3000) in your browser.
 
-Demo month is **December 2026** (seeded holidays, leaves, and a generated draft roster).
+---
 
-```bash
-npm test          # scheduler unit tests
-npm run build     # generate Prisma client and build
-```
-
-`db:setup` runs `prisma db push` and the demo seed. The seed clears and recreates demo records; run it only against an empty/local demo database or when intentionally resetting the demo data. For production, use reviewed Prisma Migrate migrations and never seed or reset the live database during deployment.
-
-## Assumptions
-
-- Fictional brand and employee names
-- Day-level scheduling only (no shifts yet)
-- Public holidays for Dec 2026: Christmas Day (25), Boxing Day Observed (26)
-- Preferred weekly off is a **soft** preference
-- Leave, comp-off, unavailable, and public holidays (for the employee calendar) are **hard** blocks
-- `minStaff` defaults to 1; CedarKitchen CS uses `minStaff: 2`
-- ~80% of brands are single-employee; the rest have 2–3 people, including shared-process cases
-- Backup suggestions list people who already run the same process on another brand and are working that day (same pod preferred). The manager still assigns them.
-
-## Architecture
-
-```
-Browser UI  →  Next.js Server Actions  →  Prisma  →  SQLite / Postgres
-                         ↓
-                 lib/scheduler.ts (pure coverage engine)
-```
-
-There is no separate FastAPI service. Authenticated application routes are protected by Clerk, and every verified signed-in user receives the `ADMIN` role to manage the roster and workforce setup.
-
-## How you think (assessment answers)
-
-### 1. How did you model employees, brands, processes, pods, and their relationships?
-
-- **Pod** has many employees and one optional **pod lead** (an employee).
-- **Brand** and **Process** are linked through **BrandProcess**, which stores the operating calendar and `minStaff`.
-- **Assignment** links an employee to a brand-process. That is the resource allocation table — multi-brand and multi-process work is just multiple rows.
-- **Availability** and **PublicHoliday** feed the employee calendar; brand-process calendars are independent.
-
-### 2. How does the system generate a roster and decide if constraints are satisfied?
-
-1. Mark hard offs from leave / comp-off / unavailable / holidays.
-2. Decide which dates each brand-process must operate.
-3. Grant preferred weekly offs only when every covered brand-process still meets `minStaff`.
-4. Recompute coverage. Any shortfall becomes a **hard** conflict with a plain-language explanation. Skipped preferences become **soft** notes.
-
-### 3. Single-resource brands vs multi-employee brands?
-
-Single-resource brands have one assignee on every process. If that person is off on a required day, every process they own gaps, and the message says they are the only assignee. Multi-employee brands are validated **per process**: a leave only hurts the processes that person covers, and shared processes with another available assignee stay green when `minStaff` is still met.
-
-### 4. What if the sole brand owner is unavailable on a required day?
-
-The roster still generates, but that brand-process day is a hard conflict. The UI highlights linked cells and suggests backups who already do that process elsewhere. The manager decides the reassignment.
-
-### 5. Conflicting requirements or insufficient staffing?
-
-Hard constraints always win over preferences. The engine never invents coverage. Insufficient staffing is listed with date, brand, process, required vs available counts, who is blocked, and optional backup names.
-
-### 6. What is automated vs human-controlled?
-
-**Automated:** weekly-off placement when safe, coverage validation, conflict explanations, backup hints, CSV export.  
-**Human:** publishing intent, approving leave, overriding a day, choosing a backup assignee. Ops judgment stays in the loop because reassignment has client and workload implications the rules cannot see.
-
-### 7. If the company doubled headcount and brands?
-
-Keep the same relational model. Move to Postgres (Supabase), add indexes on roster day lookups, paginate / virtualize the grid, and consider a background job for generation. If constraints grow (shifts, skills, fairness quotas), introduce a real solver (e.g. OR-Tools) behind the same validation API.
-
-### 8. If you had one more week?
-
-The next work is to baseline the existing database under Prisma Migrate, add organization scoping and employee lifecycle fields, then expand the scheduler to effective-dated assignments, shifts, and weekday/date-specific coverage requirements. Immutable roster versions, audit history, leave balances, notifications, and fairness constraints follow. See the production model roadmap for the SQL-to-Prisma assessment.
-
-## Deploy notes
-
-1. Push to GitHub.
-2. Import the repo on [Vercel](https://vercel.com).
-3. Set `DATABASE_URL`, Clerk production keys, and `NEXT_PUBLIC_APP_URL`.
-4. Build command: `npm run build`. Apply reviewed migrations separately; do not seed, push schema, or reset the database as part of the production build.
-
-## Submission checklist
-
-- [ ] Public application URL
-- [ ] This GitHub repository
-- [ ] LinkedIn profile link
-- [ ] 3–5 minute demo video (generate / open roster, show two calendars, open a conflict, mark leave, show gap + backup)
-- [ ] Short approach note in the email
-
-Email subject: `Smart Roster Management System Assignment - [Your Full Name]`
