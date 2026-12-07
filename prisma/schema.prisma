@@ -6,6 +6,10 @@ datasource db {
   provider = "postgresql"
 }
 
+// =====================================================================
+// ENUMS
+// =====================================================================
+
 enum CalendarType {
   ALWAYS_ON
   HOLIDAYS_OFF
@@ -32,9 +36,27 @@ enum DayStatus {
   UNAVAILABLE
 }
 
+enum DaySource {
+  GENERATED
+  MANUAL
+  AVAILABILITY
+}
+
+enum AllocationSource {
+  GENERATED
+  MANUAL
+  TEMPORARY_COVER
+}
+
 enum ConflictSeverity {
   HARD
   SOFT
+}
+
+enum ConflictStatus {
+  OPEN
+  RESOLVED
+  WAIVED
 }
 
 enum AppRole {
@@ -50,167 +72,447 @@ enum LeaveRequestStatus {
   CANCELLED
 }
 
-model AppUser {
-  id                    String         @id @default(cuid())
-  clerkUserId           String?        @unique
-  email                 String         @unique
-  role                  AppRole        @default(EMPLOYEE)
-  employeeId            String?        @unique
-  employee              Employee?      @relation(fields: [employeeId], references: [id], onDelete: SetNull)
-  leaveRequests         LeaveRequest[] @relation("LeaveRequester")
-  reviewedLeaveRequests LeaveRequest[] @relation("LeaveReviewer")
-  isActive              Boolean        @default(true)
-  createdAt             DateTime       @default(now())
-  updatedAt             DateTime       @updatedAt
+enum WorkspaceStatus {
+  ACTIVE
+  SUSPENDED
+  DEACTIVATED
 }
 
+// =====================================================================
+// TENANCY
+// One Workspace represents one company using Rostera.
+// Its client brands are stored inside that workspace.
+// =====================================================================
+
+model Workspace {
+  id   String @id @default(cuid())
+  name String
+  slug String @unique
+
+  timezone String          @default("Asia/Kolkata")
+  status   WorkspaceStatus @default(ACTIVE)
+
+  createdAt DateTime @default(now())
+
+  memberships WorkspaceMembership[]
+  pods        Pod[]
+  employees   Employee[]
+  brands      Brand[]
+  processes   Process[]
+  holidays    PublicHoliday[]
+  rosters     Roster[]
+  auditLogs   AuditLog[]
+
+  @@index([status])
+}
+
+model AppUser {
+  id          String  @id @default(cuid())
+  clerkUserId String  @unique
+  email       String  @unique
+  name        String?
+  isActive    Boolean @default(true)
+
+  memberships WorkspaceMembership[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model WorkspaceMembership {
+  id          String @id @default(cuid())
+  userId      String
+  workspaceId String
+
+  role     AppRole @default(EMPLOYEE)
+  isActive Boolean @default(true)
+
+  // Optional link to the employee record in this workspace.
+  employeeId String?
+
+  user      AppUser   @relation(fields: [userId], references: [id], onDelete: Restrict)
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  employee  Employee? @relation(fields: [employeeId, workspaceId], references: [id, workspaceId], onDelete: Restrict)
+
+  requestedLeaveRequests LeaveRequest[] @relation("LeaveRequester")
+  reviewedLeaveRequests  LeaveRequest[] @relation("LeaveReviewer")
+  auditLogs              AuditLog[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([id, workspaceId])
+  @@unique([userId, workspaceId])
+  @@unique([employeeId, workspaceId])
+  @@index([workspaceId, role, isActive])
+}
+
+// =====================================================================
+// WORKFORCE
+// Employees should normally be deactivated, not deleted, so historical
+// roster records remain available.
+// =====================================================================
+
 model Pod {
-  id        String     @id @default(cuid())
-  name      String     @unique
-  leadId    String?    @unique
-  lead      Employee?  @relation("PodLead", fields: [leadId], references: [id])
-  employees Employee[] @relation("PodMembers")
-  createdAt DateTime   @default(now())
+  id          String     @id @default(cuid())
+  workspaceId String
+  workspace   Workspace  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  name        String
+  leadId      String?
+  lead        Employee?  @relation("PodLead", fields: [leadId, workspaceId], references: [id, workspaceId], onDelete: Restrict)
+  employees   Employee[] @relation("PodMembers")
+  createdAt   DateTime   @default(now())
+
+  @@unique([workspaceId, name])
+  @@unique([workspaceId, leadId])
+  @@unique([id, workspaceId])
+  @@index([workspaceId])
 }
 
 model Employee {
-  id                 String         @id @default(cuid())
-  name               String
-  role               String         @default("Associate")
-  preferredWeeklyOff Int            @default(0) // 0=Sun .. 6=Sat
-  podId              String?
-  pod                Pod?           @relation("PodMembers", fields: [podId], references: [id])
-  ledPod             Pod?           @relation("PodLead")
-  assignments        Assignment[]
-  availability       Availability[]
-  rosterDays         RosterDay[]
-  appUser            AppUser?
-  leaveRequests      LeaveRequest[]
-  createdAt          DateTime       @default(now())
+  id                     String                     @id @default(cuid())
+  workspaceId            String
+  workspace              Workspace                  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  name                   String
+  role                   String                     @default("Associate")
+  preferredWeeklyOff     Int                        @default(0) // 0=Sun .. 6=Sat
+  weeklyOffsPerWeek      Int                        @default(1)
+  maxConsecutiveWorkDays Int                        @default(6)
+  maxDailyMinutes        Int? // null means no configured limit
+  maxWeeklyMinutes       Int? // null means no configured limit
+  isActive               Boolean                    @default(true)
+  joinDate               String? // YYYY-MM-DD
+  exitDate               String? // YYYY-MM-DD
+  podId                  String?
+  pod                    Pod?                       @relation("PodMembers", fields: [podId, workspaceId], references: [id, workspaceId], onDelete: Restrict)
+  ledPods                Pod[]                      @relation("PodLead")
+  assignments            Assignment[]
+  eligibilities          EmployeeBrandEligibility[]
+  availability           Availability[]
+  rosterDays             RosterDay[]
+  leaveRequests          LeaveRequest[]
+  membership             WorkspaceMembership?
+  createdAt              DateTime                   @default(now())
+
+  @@unique([id, workspaceId])
+  @@index([workspaceId, isActive])
+  @@index([podId])
 }
 
-model LeaveRequest {
-  id           String             @id @default(cuid())
-  employeeId   String
-  requesterId  String
-  reviewerId   String?
-  startDate    String
-  endDate      String
-  kind         AvailabilityKind   @default(LEAVE)
-  status       LeaveRequestStatus @default(PENDING)
-  reason       String?
-  decisionNote String?
-  decidedAt    DateTime?
-  employee     Employee           @relation(fields: [employeeId], references: [id], onDelete: Cascade)
-  requester    AppUser            @relation("LeaveRequester", fields: [requesterId], references: [id], onDelete: Restrict)
-  reviewer     AppUser?           @relation("LeaveReviewer", fields: [reviewerId], references: [id], onDelete: SetNull)
-  createdAt    DateTime           @default(now())
-  updatedAt    DateTime           @updatedAt
-
-  @@index([employeeId, startDate, endDate])
-  @@index([status, startDate])
-}
+// =====================================================================
+// CLIENT BRANDS AND PROCESSES
+// A brand belongs to the Rostera workspace, not to the global platform.
+// =====================================================================
 
 model Brand {
-  id        String         @id @default(cuid())
-  name      String         @unique
-  processes BrandProcess[]
-  createdAt DateTime       @default(now())
+  id          String         @id @default(cuid())
+  workspaceId String
+  workspace   Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  name        String
+  isActive    Boolean        @default(true)
+  processes   BrandProcess[]
+  createdAt   DateTime       @default(now())
+
+  @@unique([workspaceId, name])
+  @@unique([id, workspaceId])
+  @@index([workspaceId, isActive])
 }
 
 model Process {
   id             String         @id @default(cuid())
-  name           String         @unique
-  code           String         @unique
+  workspaceId    String
+  workspace      Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  name           String
+  code           String
+  isActive       Boolean        @default(true)
   brandProcesses BrandProcess[]
   createdAt      DateTime       @default(now())
+
+  @@unique([workspaceId, code])
+  @@unique([workspaceId, name])
+  @@unique([id, workspaceId])
+  @@index([workspaceId, isActive])
 }
 
 model BrandProcess {
-  id           String       @id @default(cuid())
-  brandId      String
-  processId    String
-  brand        Brand        @relation(fields: [brandId], references: [id], onDelete: Cascade)
-  process      Process      @relation(fields: [processId], references: [id], onDelete: Cascade)
-  calendarType CalendarType @default(SUNDAY_AND_HOLIDAYS_OFF)
-  minStaff     Int          @default(1)
-  assignments  Assignment[]
-  createdAt    DateTime     @default(now())
+  id            String                     @id @default(cuid())
+  workspaceId   String
+  brandId       String
+  processId     String
+  brand         Brand                      @relation(fields: [brandId, workspaceId], references: [id, workspaceId], onDelete: Restrict)
+  process       Process                    @relation(fields: [processId, workspaceId], references: [id, workspaceId], onDelete: Restrict)
+  calendarType  CalendarType               @default(SUNDAY_AND_HOLIDAYS_OFF)
+  minStaff      Int                        @default(1)
+  criticality   Int                        @default(3) // application validation: 1-5
+  isActive      Boolean                    @default(true)
+  assignments   Assignment[]
+  eligibilities EmployeeBrandEligibility[]
+  coverageRules CoverageRule[]
+  allocations   RosterAllocation[]
+  conflicts     RosterConflict[]
+  createdAt     DateTime                   @default(now())
 
   @@unique([brandId, processId])
+  @@unique([id, workspaceId])
+  @@index([workspaceId, isActive])
+  @@index([brandId, isActive])
+  @@index([processId])
 }
+
+// =====================================================================
+// STAFFING RULES
+// A rule must target either one weekday OR one specific date.
+// Specific-date rules take precedence over weekday rules, which take
+// precedence over BrandProcess.minStaff.
+// isOperating=false can explicitly close a normally operating date.
+// =====================================================================
+
+model CoverageRule {
+  id             String       @id @default(cuid())
+  workspaceId    String
+  brandProcessId String
+  brandProcess   BrandProcess @relation(fields: [brandProcessId, workspaceId], references: [id, workspaceId], onDelete: Cascade)
+  weekday        Int? // 0=Sun .. 6=Sat; mutually exclusive with date
+  date           String? // YYYY-MM-DD; mutually exclusive with weekday
+  isOperating    Boolean      @default(true)
+  minStaff       Int
+  reason         String?
+  createdAt      DateTime     @default(now())
+
+  // PostgreSQL permits multiple NULL values in a unique constraint.
+  // The application must enforce that exactly one of weekday/date is set.
+  @@unique([brandProcessId, weekday])
+  @@unique([brandProcessId, date])
+  @@unique([id, workspaceId])
+  @@index([brandProcessId, date])
+}
+
+// =====================================================================
+// PERMANENT EMPLOYEE ASSIGNMENTS
+// Multiple historical periods for the same employee/process are allowed.
+// The application must prevent overlapping validity periods.
+// =====================================================================
 
 model Assignment {
   id             String       @id @default(cuid())
+  workspaceId    String
   employeeId     String
   brandProcessId String
-  employee       Employee     @relation(fields: [employeeId], references: [id], onDelete: Cascade)
-  brandProcess   BrandProcess @relation(fields: [brandProcessId], references: [id], onDelete: Cascade)
+  isPrimary      Boolean      @default(true)
+  validFrom      String? // YYYY-MM-DD; null = no lower bound
+  validTo        String? // YYYY-MM-DD; null = no upper bound
   createdAt      DateTime     @default(now())
+  employee       Employee     @relation(fields: [employeeId, workspaceId], references: [id, workspaceId], onDelete: Restrict)
+  brandProcess   BrandProcess @relation(fields: [brandProcessId, workspaceId], references: [id, workspaceId], onDelete: Restrict)
 
-  @@unique([employeeId, brandProcessId])
+  @@unique([id, workspaceId])
+  @@index([employeeId, validFrom, validTo])
+  @@index([brandProcessId, validFrom, validTo])
 }
 
-model PublicHoliday {
-  id        String   @id @default(cuid())
-  date      String // YYYY-MM-DD
-  name      String
-  createdAt DateTime @default(now())
+// Eligibility is separate from assignment: being assigned does not
+// automatically mean the employee has completed training or has client
+// authorization. Rostering should require both when this feature is used.
+model EmployeeBrandEligibility {
+  id             String       @id @default(cuid())
+  workspaceId    String
+  employeeId     String
+  brandProcessId String
+  isTrained      Boolean      @default(false)
+  isAuthorized   Boolean      @default(false)
+  trainedAt      DateTime?
+  authorizedAt   DateTime?
+  notes          String?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  employee       Employee     @relation(fields: [employeeId, workspaceId], references: [id, workspaceId], onDelete: Restrict)
+  brandProcess   BrandProcess @relation(fields: [brandProcessId, workspaceId], references: [id, workspaceId], onDelete: Restrict)
 
-  @@unique([date])
+  @@unique([id, workspaceId])
+  @@unique([employeeId, brandProcessId])
+  @@index([brandProcessId, isTrained, isAuthorized])
+}
+
+// =====================================================================
+// HOLIDAYS, AVAILABILITY AND LEAVE REQUESTS
+// Availability rows should generally be created for approved leave or
+// other confirmed unavailability, not merely for pending requests.
+// =====================================================================
+
+model PublicHoliday {
+  id          String    @id @default(cuid())
+  workspaceId String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  date        String // YYYY-MM-DD
+  name        String
+  source      String    @default("manual") // manual | synced
+  createdAt   DateTime  @default(now())
+
+  @@unique([workspaceId, date])
+  @@index([workspaceId, date])
 }
 
 model Availability {
-  id         String           @id @default(cuid())
-  employeeId String
-  date       String // YYYY-MM-DD
-  kind       AvailabilityKind
-  note       String?
-  employee   Employee         @relation(fields: [employeeId], references: [id], onDelete: Cascade)
-  createdAt  DateTime         @default(now())
+  id             String           @id @default(cuid())
+  workspaceId    String
+  employeeId     String
+  date           String // YYYY-MM-DD
+  kind           AvailabilityKind
+  note           String?
+  leaveRequestId String?
+  employee       Employee         @relation(fields: [employeeId, workspaceId], references: [id, workspaceId], onDelete: Restrict)
+  leaveRequest   LeaveRequest?    @relation(fields: [leaveRequestId, workspaceId, employeeId], references: [id, workspaceId, employeeId], onDelete: Restrict)
+  createdAt      DateTime         @default(now())
 
+  @@unique([id, workspaceId])
   @@unique([employeeId, date])
+  @@unique([id, workspaceId, employeeId])
+  @@index([date])
+  @@index([employeeId, date])
 }
 
-model Roster {
-  id        String           @id @default(cuid())
-  year      Int
-  month     Int // 1-12
-  status    RosterStatus     @default(DRAFT)
-  days      RosterDay[]
-  conflicts RosterConflict[]
-  createdAt DateTime         @default(now())
-  updatedAt DateTime         @updatedAt
+model LeaveRequest {
+  id           String               @id @default(cuid())
+  workspaceId  String
+  employeeId   String
+  requesterId  String
+  reviewerId   String?
+  startDate    String // YYYY-MM-DD
+  endDate      String // YYYY-MM-DD
+  kind         AvailabilityKind     @default(LEAVE)
+  status       LeaveRequestStatus   @default(PENDING)
+  reason       String?
+  decisionNote String?
+  decidedAt    DateTime?
+  employee     Employee             @relation(fields: [employeeId, workspaceId], references: [id, workspaceId], onDelete: Restrict)
+  requester    WorkspaceMembership  @relation("LeaveRequester", fields: [requesterId, workspaceId], references: [id, workspaceId], onDelete: Restrict)
+  reviewer     WorkspaceMembership? @relation("LeaveReviewer", fields: [reviewerId, workspaceId], references: [id, workspaceId], onDelete: Restrict)
+  availability Availability[]
+  createdAt    DateTime             @default(now())
+  updatedAt    DateTime             @updatedAt
 
-  @@unique([year, month])
+  @@unique([id, workspaceId])
+  @@unique([id, workspaceId, employeeId])
+  @@index([employeeId, startDate, endDate])
+  @@index([status, startDate])
+}
+
+// =====================================================================
+// MONTHLY ROSTER
+// RosterDay stores one employee's status for one date.
+// RosterAllocation stores which brand/process that employee works on.
+// =====================================================================
+
+model Roster {
+  id          String           @id @default(cuid())
+  workspaceId String
+  workspace   Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  year        Int
+  month       Int // 1-12
+  status      RosterStatus     @default(DRAFT)
+  generatedAt DateTime?
+  publishedAt DateTime?
+  days        RosterDay[]
+  conflicts   RosterConflict[]
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  @@unique([workspaceId, year, month])
+  @@unique([id, workspaceId])
+  @@index([workspaceId, status])
 }
 
 model RosterDay {
-  id         String    @id @default(cuid())
-  rosterId   String
-  employeeId String
-  date       String // YYYY-MM-DD
-  status     DayStatus
-  roster     Roster    @relation(fields: [rosterId], references: [id], onDelete: Cascade)
-  employee   Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  id          String             @id @default(cuid())
+  workspaceId String
+  rosterId    String
+  employeeId  String
+  date        String // YYYY-MM-DD
+  status      DayStatus
+  source      DaySource          @default(GENERATED)
+  isLocked    Boolean            @default(false)
+  roster      Roster             @relation(fields: [rosterId, workspaceId], references: [id, workspaceId], onDelete: Cascade)
+  // Restrict prevents accidental deletion of an employee with roster history.
+  employee    Employee           @relation(fields: [employeeId, workspaceId], references: [id, workspaceId], onDelete: Restrict)
+  allocations RosterAllocation[]
 
+  @@unique([id, workspaceId])
   @@unique([rosterId, employeeId, date])
   @@index([rosterId, date])
+  @@index([rosterId, employeeId])
+  @@index([workspaceId, date])
 }
+
+model RosterAllocation {
+  id             String           @id @default(cuid())
+  workspaceId    String
+  rosterDayId    String
+  brandProcessId String
+  source         AllocationSource @default(GENERATED)
+  isTemporary    Boolean          @default(false)
+  startTime      String? // HH:mm; optional if shifts are not tracked
+  endTime        String? // HH:mm
+  plannedMinutes Int? // useful for capacity validation
+  createdAt      DateTime         @default(now())
+  rosterDay      RosterDay        @relation(fields: [rosterDayId, workspaceId], references: [id, workspaceId], onDelete: Cascade)
+  brandProcess   BrandProcess     @relation(fields: [brandProcessId, workspaceId], references: [id, workspaceId], onDelete: Restrict)
+
+  // One employee can cover multiple processes on a date, but only one
+  // allocation row for the same employee/day/process combination.
+  @@unique([rosterDayId, brandProcessId])
+  @@index([workspaceId])
+  @@index([brandProcessId])
+}
+
+// =====================================================================
+// CONFLICTS
+// Brand/process names are snapshots so a conflict remains readable even
+// if the related configuration is later deactivated.
+// =====================================================================
 
 model RosterConflict {
   id               String           @id @default(cuid())
+  workspaceId      String
   rosterId         String
   date             String
   brandProcessId   String?
   brandName        String
   processName      String
   severity         ConflictSeverity
+  status           ConflictStatus   @default(OPEN)
   message          String
   requiredStaff    Int              @default(1)
   availableStaff   Int              @default(0)
   backupSuggestion String?
-  roster           Roster           @relation(fields: [rosterId], references: [id], onDelete: Cascade)
+  resolutionNote   String?
+  resolvedAt       DateTime?
+  roster           Roster           @relation(fields: [rosterId, workspaceId], references: [id, workspaceId], onDelete: Cascade)
+  brandProcess     BrandProcess?    @relation(fields: [brandProcessId, workspaceId], references: [id, workspaceId], onDelete: Restrict)
 
-  @@index([rosterId, severity])
+  @@unique([id, workspaceId])
+  @@index([rosterId, severity, status])
+  @@index([brandProcessId, date])
+}
+
+// =====================================================================
+// AUDIT LOG
+// Records important actions such as roster generation, manual edits,
+// publishing, leave approvals and configuration changes.
+// =====================================================================
+
+model AuditLog {
+  id           String               @id @default(cuid())
+  workspaceId  String
+  workspace    Workspace            @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  membershipId String?
+  membership   WorkspaceMembership? @relation(fields: [membershipId, workspaceId], references: [id, workspaceId], onDelete: Restrict)
+  action       String // e.g. roster.generate, roster.publish, day.override
+  entityType   String
+  entityId     String?
+  before       Json?
+  after        Json?
+  createdAt    DateTime             @default(now())
+
+  @@index([workspaceId, createdAt])
+  @@index([entityType, entityId])
 }
