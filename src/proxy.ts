@@ -1,23 +1,35 @@
-import { clerkMiddleware } from "@clerk/nextjs/server";
+
+import { clerkMiddleware } from "@clerk/nextjs/server"
+
+function isPathOrSubpath(pathname: string, path: string) {
+  return pathname === path || pathname.startsWith(`${path}/`)
+}
 
 export default clerkMiddleware(async (auth, request) => {
-  const { pathname } = request.nextUrl;
+  const { pathname } = request.nextUrl
+
   const isPublicRoute =
     pathname === "/" ||
-    pathname.startsWith("/sign-in") ||
-    pathname.startsWith("/sign-up") ||
+    isPathOrSubpath(pathname, "/sign-in") ||
+    isPathOrSubpath(pathname, "/sign-up") ||
     pathname === "/pending-access" ||
-    pathname === "/api/v1/openapi.json";
-  const isVersionedApiRoute = pathname.startsWith("/api/v1/");
+    pathname === "/api/v1/openapi.json"
 
-  if (!isPublicRoute && !isVersionedApiRoute) {
-    await auth.protect();
+  const isVersionedApiRoute =
+    pathname === "/api/v1" ||
+    pathname.startsWith("/api/v1/")
+
+  // API routes enforce their own authentication and authorization.
+  if (isPublicRoute || isVersionedApiRoute) {
+    return
   }
-});
+
+  await auth.protect()
+})
 
 export const config = {
   matcher: [
     "/((?!_next|[^?]*\\.(?:html?|css|js(?!on)|jpe?g|webp|png|gif|svg|ttf|woff2?|ico|csv|docx?|xlsx?|zip|webmanifest)).*)",
     "/(api|trpc)(.*)",
   ],
-};
+}

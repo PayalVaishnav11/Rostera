@@ -78,6 +78,29 @@ enum WorkspaceStatus {
   DEACTIVATED
 }
 
+enum InvitationStatus {
+  PENDING
+  SENT
+  ACCEPTED
+  REVOKED
+  EXPIRED
+}
+
+enum Weekday {
+  SUNDAY
+  MONDAY
+  TUESDAY
+  WEDNESDAY
+  THURSDAY
+  FRIDAY
+  SATURDAY
+}
+
+enum WeeklyOffPolicy {
+  MANDATORY
+  PREFERRED
+}
+
 // =====================================================================
 // TENANCY
 // One Workspace represents one company using Rostera.
@@ -94,14 +117,16 @@ model Workspace {
 
   createdAt DateTime @default(now())
 
-  memberships WorkspaceMembership[]
-  pods        Pod[]
-  employees   Employee[]
-  brands      Brand[]
-  processes   Process[]
-  holidays    PublicHoliday[]
-  rosters     Roster[]
-  auditLogs   AuditLog[]
+  memberships  WorkspaceMembership[]
+  pods         Pod[]
+  employees    Employee[]
+  brands       Brand[]
+  processes    Process[]
+  holidays     PublicHoliday[]
+  rosters      Roster[]
+  auditLogs    AuditLog[]
+  invitations  WorkspaceInvitation[]
+  designations Designation[]
 
   @@index([status])
 }
@@ -138,6 +163,8 @@ model WorkspaceMembership {
   reviewedLeaveRequests  LeaveRequest[] @relation("LeaveReviewer")
   auditLogs              AuditLog[]
 
+  sentInvitations WorkspaceInvitation[]
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -164,20 +191,24 @@ model Pod {
   createdAt   DateTime   @default(now())
 
   @@unique([workspaceId, name])
-  @@unique([workspaceId, leadId])
   @@unique([id, workspaceId])
   @@index([workspaceId])
+  @@index([workspaceId, leadId])
 }
 
 model Employee {
-  id                     String                     @id @default(cuid())
-  workspaceId            String
-  workspace              Workspace                  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  name                   String
-  role                   String                     @default("Associate")
-  preferredWeeklyOff     Int                        @default(0) // 0=Sun .. 6=Sat
-  weeklyOffsPerWeek      Int                        @default(1)
-  maxConsecutiveWorkDays Int                        @default(6)
+  id            String    @id @default(cuid())
+  workspaceId   String
+  workspace     Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  name          String
+  email String
+  designationId String
+
+  designation Designation @relation(fields: [designationId, workspaceId], references: [id, workspaceId], onDelete: Restrict)
+
+  weeklyOffDays   Weekday[]       @default([SUNDAY])
+  weeklyOffPolicy WeeklyOffPolicy @default(MANDATORY)
+
   maxDailyMinutes        Int? // null means no configured limit
   maxWeeklyMinutes       Int? // null means no configured limit
   isActive               Boolean                    @default(true)
@@ -192,11 +223,31 @@ model Employee {
   rosterDays             RosterDay[]
   leaveRequests          LeaveRequest[]
   membership             WorkspaceMembership?
-  createdAt              DateTime                   @default(now())
+  invitations            WorkspaceInvitation[]
+
+  createdAt DateTime @default(now())
 
   @@unique([id, workspaceId])
+  @@unique([workspaceId, email])
   @@index([workspaceId, isActive])
   @@index([podId])
+}
+
+model Designation {
+  id          String  @id @default(cuid())
+  workspaceId String
+  name        String
+  isActive    Boolean @default(true)
+
+  workspace Workspace  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  employees Employee[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([workspaceId, name])
+  @@unique([id, workspaceId])
+  @@index([workspaceId, isActive])
 }
 
 // =====================================================================
@@ -423,18 +474,19 @@ model Roster {
 }
 
 model RosterDay {
-  id          String             @id @default(cuid())
-  workspaceId String
-  rosterId    String
-  employeeId  String
-  date        String // YYYY-MM-DD
-  status      DayStatus
-  source      DaySource          @default(GENERATED)
-  isLocked    Boolean            @default(false)
-  roster      Roster             @relation(fields: [rosterId, workspaceId], references: [id, workspaceId], onDelete: Cascade)
+  id               String             @id @default(cuid())
+  workspaceId      String
+  rosterId         String
+  employeeId       String
+  date             String // YYYY-MM-DD
+  status           DayStatus
+  source           DaySource          @default(GENERATED)
+  isLocked         Boolean            @default(false)
+  isManualOverride Boolean            @default(false)
+  roster           Roster             @relation(fields: [rosterId, workspaceId], references: [id, workspaceId], onDelete: Cascade)
   // Restrict prevents accidental deletion of an employee with roster history.
-  employee    Employee           @relation(fields: [employeeId, workspaceId], references: [id, workspaceId], onDelete: Restrict)
-  allocations RosterAllocation[]
+  employee         Employee           @relation(fields: [employeeId, workspaceId], references: [id, workspaceId], onDelete: Restrict)
+  allocations      RosterAllocation[]
 
   @@unique([id, workspaceId])
   @@unique([rosterId, employeeId, date])
@@ -515,4 +567,38 @@ model AuditLog {
 
   @@index([workspaceId, createdAt])
   @@index([entityType, entityId])
+}
+
+model WorkspaceInvitation {
+  id String @id @default(cuid())
+
+  workspaceId String
+  employeeId  String
+
+  email String
+  role  AppRole
+
+  status InvitationStatus @default(PENDING)
+
+  clerkInvitationId String? @unique
+
+  invitedById String
+
+  sentAt     DateTime?
+  acceptedAt DateTime?
+  expiresAt  DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  employee Employee @relation(fields: [employeeId, workspaceId], references: [id, workspaceId], onDelete: Cascade)
+
+  invitedBy WorkspaceMembership @relation(fields: [invitedById, workspaceId], references: [id, workspaceId], onDelete: Restrict)
+
+  @@unique([id, workspaceId])
+  @@index([workspaceId, status])
+  @@index([workspaceId, email])
+  @@index([employeeId, workspaceId])
 }

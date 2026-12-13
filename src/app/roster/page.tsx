@@ -1,16 +1,35 @@
+
 import { AppRole } from "@prisma/client";
-import { Nav } from "@/components/Nav";
-import { RosterWorkspace } from "@/components/RosterWorkspace";
-import { canAccessEmployee, requireAppUser } from "@/lib/access";
-import { getRosterBundle } from "@/lib/roster-service";
-import { prisma } from "@/lib/db";
+import { Nav } from "@/components/layout/Nav";
+import { RosterWorkspace } from "@/features/roster/components/RosterWorkspace";
+import { canAccessEmployee, requireAppUser } from "@/lib/auth/access";
+import { getRosterBundle } from "@/lib/services/roster";
+import { getLeaveRequestsForEmployees } from "@/lib/services/leave-service";
 
 export const instant = false;
+
+const VALID_WORKSPACES = [
+  "schedule",
+  "calendar",
+  "conflicts",
+  "changes",
+] as const;
+
+const VALID_VIEWS = [
+  "company",
+  "pod",
+  "brand",
+  "process",
+  "employee",
+] as const;
+
+type RosterWorkspaceTab = (typeof VALID_WORKSPACES)[number];
+type RosterView = (typeof VALID_VIEWS)[number];
 
 type RosterSearch = {
   year?: string;
   month?: string;
-  workspace?: "schedule" | "calendar" | "conflicts" | "changes";
+  workspace?: string;
   view?: string;
   podId?: string;
   brandId?: string;
@@ -18,55 +37,206 @@ type RosterSearch = {
   employeeId?: string;
 };
 
+function parseWorkspace(value?: string): RosterWorkspaceTab {
+  if (
+    value &&
+    VALID_WORKSPACES.includes(value as RosterWorkspaceTab)
+  ) {
+    return value as RosterWorkspaceTab;
+  }
+
+  return "schedule";
+}
+
+function parseDate(
+  value: string | undefined,
+  fallback: number,
+  min: number,
+  max: number
+) {
+  const parsed = Number(value);
+
+  return Number.isInteger(parsed) && parsed >= min && parsed <= max
+    ? parsed
+    : fallback;
+}
+
+function getAllowedViews(role: AppRole): RosterView[] {
+  switch (role) {
+    case AppRole.ADMIN:
+      return ["company", "pod", "brand", "process", "employee"];
+
+    case AppRole.POD_LEAD:
+      return ["pod", "brand", "process", "employee"];
+
+    case AppRole.EMPLOYEE:
+      return ["employee"];
+
+    default:
+      return ["employee"];
+  }
+}
+
 export default async function RosterPage({
   searchParams,
 }: {
   searchParams: Promise<RosterSearch>;
 }) {
   const appUser = await requireAppUser();
+  const workspaceId = appUser.workspaceId;
   const params = await searchParams;
-  const requestedYear = Number(params.year);
-  const requestedMonth = Number(params.month);
-  const year = Number.isInteger(requestedYear) && requestedYear >= 2020 && requestedYear <= 2100 ? requestedYear : 2026;
-  const month = Number.isInteger(requestedMonth) && requestedMonth >= 1 && requestedMonth <= 12 ? requestedMonth : 12;
-  const workspace = appUser.role === AppRole.EMPLOYEE && params.workspace === "conflicts"
-    ? "schedule"
-    : params.workspace || "schedule";
-  const defaultView = appUser.role === AppRole.EMPLOYEE
-    ? "employee"
-    : appUser.role === AppRole.POD_LEAD
-      ? "pod"
-      : "company";
-  const view = (params.view || defaultView) as "company" | "pod" | "brand" | "process" | "employee";
 
-  const bundle = await getRosterBundle(year, month);
-  const employees = bundle.employees.filter((employee) => canAccessEmployee(appUser, employee));
+  const now = new Date();
+
+  const year = parseDate(params.year, now.getFullYear(), 2020, 2100);
+  const month = parseDate(params.month, now.getMonth() + 1, 1, 12);
+
+  // Resolve the requested workspace tab.
+  const requestedWorkspace = parseWorkspace(params.workspace);
+
+  const workspace: RosterWorkspaceTab =
+    appUser.role === AppRole.EMPLOYEE &&
+    requestedWorkspace === "conflicts"
+      ? "schedule"
+      : requestedWorkspace;
+
+  // Resolve role-allowed views.
+  const allowedViews = getAllowedViews(appUser.role);
+
+  const defaultView: RosterView =
+    appUser.role === AppRole.ADMIN
+      ? "company"
+      : appUser.role === AppRole.POD_LEAD
+        ? "pod"
+        : "employee";
+
+  const requestedView = VALID_VIEWS.includes(
+    params.view as RosterView
+  )
+    ? (params.view as RosterView)
+    : defaultView;
+
+  const view = allowedViews.includes(requestedView)
+    ? requestedView
+    : defaultView;
+
+  // Load data only for the authenticated workspace.
+  const bundle = await getRosterBundle(workspaceId, year, month);
+
+  // Restrict employees to the authenticated user's access scope.
+  const employees = bundle.employees.filter((employee) =>
+    canAccessEmployee(appUser, employee)
+  );
+
   const employeeIds = new Set(employees.map((employee) => employee.id));
-  const leaveRequests = await prisma.leaveRequest.findMany({
-    where: { employeeId: { in: [...employeeIds] } },
-    include: { employee: { select: { name: true } } },
-    orderBy: [{ status: "asc" }, { startDate: "asc" }],
+
+  // Determine accessible pods.
+  const visiblePodIds =
+    appUser.role === AppRole.ADMIN
+      ? null
+      : appUser.role === AppRole.POD_LEAD
+        ? new Set(
+            appUser.employee?.ledPods.map((pod) => pod.id) ?? []
+          )
+        : new Set(
+            appUser.employee?.podId
+              ? [appUser.employee.podId]
+              : []
+          );
+
+  const pods = bundle.pods.filter(
+    (pod) => visiblePodIds === null || visiblePodIds.has(pod.id)
+  );
+
+  const podIds = new Set(pods.map((pod) => pod.id));
+
+  // Restrict brand-process combinations to accessible assignments.
+  const brandProcesses = bundle.brandProcesses.filter(
+    (item) =>
+      appUser.role === AppRole.ADMIN ||
+      item.assignments.some((assignment) =>
+        employeeIds.has(assignment.employee.id)
+      )
+  );
+
+  const visibleBrandProcessIds = new Set(
+    brandProcesses.map((item) => item.id)
+  );
+
+  const brands = bundle.brands.filter((brand) =>
+    brandProcesses.some((item) => item.brandId === brand.id)
+  );
+
+  const processes = bundle.processes.filter((process) =>
+    brandProcesses.some((item) => item.processId === process.id)
+  );
+
+  // Validate every URL filter against the accessible data.
+  const paramsForView = {
+    podId:
+      params.podId && podIds.has(params.podId)
+        ? params.podId
+        : undefined,
+
+    brandId:
+      params.brandId &&
+      brands.some((brand) => brand.id === params.brandId)
+        ? params.brandId
+        : undefined,
+
+    processId:
+      params.processId &&
+      processes.some((process) => process.id === params.processId)
+        ? params.processId
+        : undefined,
+
+    employeeId:
+      appUser.role === AppRole.EMPLOYEE
+        ? appUser.employeeId ?? undefined
+        : params.employeeId && employeeIds.has(params.employeeId)
+          ? params.employeeId
+          : undefined,
+  };
+
+  // Employees must never select another employee or company-wide filters.
+  if (appUser.role === AppRole.EMPLOYEE) {
+    paramsForView.podId = undefined;
+    paramsForView.brandId = undefined;
+    paramsForView.processId = undefined;
+  }
+
+  // Load only leave requests belonging to accessible employees.
+  const leaveRequests = await getLeaveRequestsForEmployees({
+    workspaceId,
+    employeeIds: [...employeeIds],
+    year,
+    month,
   });
-  const brandProcesses = bundle.brandProcesses.filter((item) =>
-    appUser.role === AppRole.ADMIN || item.assignments.some((assignment) => employeeIds.has(assignment.employee.id)),
-  );
-  const visibleBrandProcessIds = new Set(brandProcesses.map((item) => item.id));
-  const roster = bundle.roster ? {
-    ...bundle.roster,
-    days: bundle.roster.days.filter((day) => employeeIds.has(day.employeeId)),
-    conflicts: bundle.roster.conflicts.filter((conflict) =>
-      appUser.role === AppRole.ADMIN || Boolean(conflict.brandProcessId && visibleBrandProcessIds.has(conflict.brandProcessId)),
-    ),
-  } : null;
-  const pods = bundle.pods.filter((pod) =>
-    appUser.role === AppRole.ADMIN || employees.some((employee) => employee.podId === pod.id),
-  );
-  const brands = bundle.brands.filter((brand) => brandProcesses.some((item) => item.brandId === brand.id));
-  const processes = bundle.processes.filter((process) => brandProcesses.some((item) => item.processId === process.id));
+
+  // Restrict roster days and conflicts to accessible employees.
+  const roster = bundle.roster
+    ? {
+        ...bundle.roster,
+
+        days: bundle.roster.days.filter((day) =>
+          employeeIds.has(day.employeeId)
+        ),
+
+        conflicts: bundle.roster.conflicts.filter(
+          (conflict) =>
+            appUser.role === AppRole.ADMIN ||
+            Boolean(
+              conflict.brandProcessId &&
+              visibleBrandProcessIds.has(conflict.brandProcessId)
+            )
+        ),
+      }
+    : null;
 
   return (
     <>
       <Nav current="/roster" role={appUser.role} />
+
       <RosterWorkspace
         role={appUser.role}
         employeeName={appUser.employee?.name ?? null}
@@ -76,7 +246,7 @@ export default async function RosterPage({
         month={month}
         workspace={workspace}
         view={view}
-        params={{ podId: params.podId, brandId: params.brandId, processId: params.processId, employeeId: params.employeeId }}
+        params={paramsForView}
         roster={roster}
         employees={employees}
         pods={pods}

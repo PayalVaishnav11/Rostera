@@ -1,35 +1,240 @@
-import { AppRole, AvailabilityKind } from "@prisma/client";
+
+import {
+  AppRole,
+  AvailabilityKind,
+  Prisma,
+} from "@prisma/client";
+
 import { revalidatePath } from "next/cache";
-import { canAccessEmployee } from "@/lib/access";
-import { apiJson, badRequest, currentLeadPodId, forbidden, isRole, parseDate, readJsonObject, requiredString, withApiUser } from "@/lib/api-v1/http";
-import { prisma } from "@/lib/db";
-import { revalidateRosterFromCurrentState } from "@/lib/roster-service";
+
+import { canAccessEmployee } from "@/lib/auth/access";
+
+import {
+  apiJson,
+  badRequest,
+  forbidden,
+  isRole,
+  notFound,
+  parseDate,
+  readJsonObject,
+  requiredString,
+  withApiUser,
+} from "@/lib/api/http";
+import { prisma } from "@/lib/db/prisma";
+
+import {
+  LeaveRequestConflictError,
+  LeaveRequestEmployeeError,
+  saveAvailability,
+} from "@/lib/services/leave-service";
+
+import {
+  revalidateRosterFromCurrentState,
+} from "@/lib/services/roster"
+
+// --------------------------------------------------
+// GET: FETCH AVAILABILITY
+// --------------------------------------------------
 
 export function GET(request: Request) {
   return withApiUser(request, async (user) => {
-    const employeeWhere = user.role === AppRole.ADMIN ? {} : user.role === AppRole.POD_LEAD ? { podId: currentLeadPodId(user) ?? "__none__" } : { id: user.employeeId ?? "__none__" };
-    return apiJson({ data: await prisma.availability.findMany({ where: { employee: employeeWhere }, include: { employee: { select: { id: true, name: true, podId: true } } }, orderBy: [{ date: "asc" }, { employee: { name: "asc" } }] }) });
+    const employeeWhere: Prisma.EmployeeWhereInput = {
+      workspaceId: user.workspaceId,
+    };
+
+    if (user.role === AppRole.POD_LEAD) {
+      const ledPodIds =
+        user.employee?.ledPods?.map((pod) => pod.id) ?? [];
+
+      if (ledPodIds.length === 0) {
+        return apiJson({ data: [] });
+      }
+
+      employeeWhere.podId = {
+        in: ledPodIds,
+      };
+    } else if (user.role === AppRole.EMPLOYEE) {
+      if (!user.employeeId) {
+        return apiJson({ data: [] });
+      }
+
+      employeeWhere.id = user.employeeId;
+    } else if (!isRole(user.role, AppRole.ADMIN)) {
+      return forbidden();
+    }
+
+    const availability = await prisma.availability.findMany({
+      where: {
+        workspaceId: user.workspaceId,
+        employee: employeeWhere,
+      },
+      select: {
+        id: true,
+        employeeId: true,
+        date: true,
+        kind: true,
+        note: true,
+        employee: {
+          select: {
+            id: true,
+            name: true,
+            podId: true,
+          },
+        },
+      },
+      orderBy: [
+        { date: "asc" },
+        { employee: { name: "asc" } },
+      ],
+    });
+
+    return apiJson({
+      data: availability,
+    });
   });
 }
+
+// --------------------------------------------------
+// POST: CREATE OR UPDATE AVAILABILITY
+// --------------------------------------------------
 
 export function POST(request: Request) {
   return withApiUser(request, async (user) => {
-    if (!isRole(user.role, AppRole.ADMIN, AppRole.POD_LEAD)) return forbidden();
+    if (!isRole(user.role, AppRole.ADMIN, AppRole.POD_LEAD)) {
+      return forbidden();
+    }
+
     const body = await readJsonObject(request);
-    const employeeId = requiredString(body, "employeeId");
-    const date = requiredString(body, "date");
+
+    const employeeId = requiredString(
+      body,
+      "employeeId",
+      128,
+    );
+
+    const date = requiredString(body, "date", 10);
+
     parseDate(date, "date");
-    if (!Object.values(AvailabilityKind).includes(body.kind as AvailabilityKind)) return badRequest("kind is invalid.");
-    const employee = await prisma.employee.findUnique({ where: { id: employeeId }, select: { id: true, podId: true } });
-    if (!employee || !canAccessEmployee(user, employee)) return forbidden("Employee is outside your access scope.");
-    const note = typeof body.note === "string" ? body.note : null;
-    const data = await prisma.availability.upsert({ where: { employeeId_date: { employeeId, date } }, create: { employeeId, date, kind: body.kind as AvailabilityKind, note }, update: { kind: body.kind as AvailabilityKind, note } });
-    const [year, month] = date.split("-").map(Number);
-    const roster = await prisma.roster.findUnique({ where: { year_month: { year, month } }, select: { id: true } });
-    if (roster) await revalidateRosterFromCurrentState(year, month);
-    revalidatePath("/setup");
-    revalidatePath("/roster");
-    return apiJson({ data }, 201);
+
+    if (
+      typeof body.kind !== "string" ||
+      !Object.values(AvailabilityKind).includes(
+        body.kind as AvailabilityKind,
+      )
+    ) {
+      return badRequest("Invalid availability kind.");
+    }
+
+    const kind = body.kind as AvailabilityKind;
+
+    if (
+      body.note !== undefined &&
+      body.note !== null &&
+      typeof body.note !== "string"
+    ) {
+      return badRequest("Note must be a string.");
+    }
+
+    const note =
+      typeof body.note === "string"
+        ? body.note.trim() || null
+        : null;
+
+    if (note && note.length > 1000) {
+      return badRequest(
+        "Note cannot exceed 1000 characters.",
+      );
+    }
+
+    // Verify employee belongs to the current workspace.
+    const employee = await prisma.employee.findFirst({
+      where: {
+        id: employeeId,
+        workspaceId: user.workspaceId,
+      },
+      select: {
+        id: true,
+        podId: true,
+      },
+    });
+
+    if (!employee) {
+      return notFound("Employee not found.");
+    }
+
+    // Enforce employee-level access for Pod Leads.
+    if (!canAccessEmployee(user, employee)) {
+      return forbidden(
+        "Employee is outside your access scope.",
+      );
+    }
+
+    try {
+      const data = await saveAvailability({
+        workspaceId: user.workspaceId,
+        employeeId: employee.id,
+        date,
+        kind,
+        note,
+      });
+
+      const [year, month] = date.split("-").map(Number);
+
+      // Revalidate only if a roster exists for this month.
+      const roster = await prisma.roster.findFirst({
+        where: {
+          workspaceId: user.workspaceId,
+          year,
+          month,
+        },
+        select: {
+          id: true,
+        },
+      });
+
+      let revalidationWarning: string | null = null;
+
+      if (roster) {
+        try {
+          await revalidateRosterFromCurrentState(
+            user.workspaceId,
+            year,
+            month,
+          );
+        } catch (error) {
+          console.error(
+            "Availability saved, but roster revalidation failed:",
+            error,
+          );
+
+          revalidationWarning =
+            "Availability was saved, but the roster could not be refreshed. Please retry roster revalidation.";
+        }
+      }
+
+      revalidatePath("/setup");
+      revalidatePath("/roster");
+      revalidatePath("/");
+
+      return apiJson({
+        data,
+        ...(revalidationWarning
+          ? { warning: revalidationWarning }
+          : {}),
+      });
+    } catch (error) {
+      if (error instanceof LeaveRequestConflictError) {
+        return apiJson(
+          { error: error.message },
+          409,
+        );
+      }
+
+      if (error instanceof LeaveRequestEmployeeError) {
+        return notFound(error.message);
+      }
+
+      throw error;
+    }
   });
 }
-

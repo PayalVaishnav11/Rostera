@@ -1,23 +1,34 @@
+
 import { ClerkProvider } from "@clerk/nextjs";
 import type { Metadata } from "next";
-import { DM_Sans, IBM_Plex_Mono } from "next/font/google";
+import { IBM_Plex_Mono, Geist } from "next/font/google";
+
 import "./globals.css";
 
-const sans = DM_Sans({
-  variable: "--font-sans",
+import { cn } from "@/lib/utils";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { Toaster } from "@/components/ui/sonner";
+
+const geist = Geist({
   subsets: ["latin"],
+  variable: "--font-sans",
+  display: "swap",
 });
 
 const mono = IBM_Plex_Mono({
   variable: "--font-mono",
   weight: ["400", "500"],
   subsets: ["latin"],
+  display: "swap",
 });
 
 export const metadata: Metadata = {
-  title: "Rostera · Smart Roster",
+  title: {
+    default: "Rostera | Smart Roster Management",
+    template: "%s | Rostera",
+  },
   description:
-    "Coverage-first roster management across brands, processes, and pods",
+    "Coverage-first roster management across brands, processes, and pods.",
 };
 
 export default function RootLayout({
@@ -26,10 +37,21 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className={`${sans.variable} ${mono.variable} h-full`}>
+    <html
+      lang="en"
+      className={cn("h-full", geist.variable, mono.variable)}
+    >
       <body className="min-h-full bg-[#f3efe7] font-sans text-stone-900 antialiased">
         <ClerkProvider>
-          {children}
+          <TooltipProvider>
+            {children}
+          </TooltipProvider>
+
+          <Toaster
+            position="top-right"
+            richColors
+            closeButton
+          />
         </ClerkProvider>
       </body>
     </html>
