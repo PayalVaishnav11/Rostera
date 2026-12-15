@@ -17,6 +17,7 @@ import {
   generateAndSaveRoster,
   setEmployeeDayStatus,
   publishRoster,
+  revalidateRosterFromCurrentState,
 } from "@/lib/services/roster"
 
 import {
@@ -27,6 +28,7 @@ import {
   validateDateInMonth,
 } from "@/lib/actions/form-helpers";
 
+
 export async function generateRosterAction(
   year: number,
   month: number,
@@ -35,7 +37,7 @@ export async function generateRosterAction(
 
   validatePeriod(year, month);
 
-  const roster = await generateAndSaveRoster(
+  const roster = await revalidateRosterFromCurrentState(
     user.workspaceId,
     year,
     month,
@@ -55,6 +57,7 @@ export async function generateRosterAction(
     ).length,
   };
 }
+
 
 export async function updateDayAction(
   formData: FormData,

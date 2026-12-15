@@ -46,13 +46,16 @@ type ReviewLeaveRequestInput = {
   decisionNote?: string | null;
 };
 
+
 type SaveAvailabilityInput = {
   workspaceId: string;
   employeeId: string;
-  date: string;
+  startDate: string;
+  endDate: string;
   kind: AvailabilityKind;
   note?: string | null;
 };
+
 
 type GetLeaveRequestsInput = {
   workspaceId: string;
@@ -386,6 +389,7 @@ export async function reviewLeaveRequest(
 
 
 
+
 export async function saveAvailability(
   input: SaveAvailabilityInput,
 ) {
@@ -393,14 +397,33 @@ export async function saveAvailability(
     throw new Error("Workspace and employee are required.");
   }
 
-  if (!isValidDateOnly(input.date)) {
-    throw new Error("Invalid availability date.");
+  if (
+    !isValidDateOnly(input.startDate) ||
+    !isValidDateOnly(input.endDate) ||
+    input.endDate < input.startDate
+  ) {
+    throw new Error("Choose a valid availability date range.");
   }
 
   if (!Object.values(AvailabilityKind).includes(input.kind)) {
     throw new Error("Invalid availability type.");
   }
 
+  const start = new Date(`${input.startDate}T00:00:00.000Z`);
+  const end = new Date(`${input.endDate}T00:00:00.000Z`);
+
+  const duration =
+    Math.floor(
+      (end.getTime() - start.getTime()) / 86_400_000,
+    ) + 1;
+
+  if (duration > 90) {
+    throw new Error(
+      "An availability range cannot exceed 90 calendar days.",
+    );
+  }
+
+  const dates = getDateRange(input.startDate, input.endDate);
   const note = input.note?.trim() || null;
 
   if (note && note.length > 1000) {
@@ -408,7 +431,7 @@ export async function saveAvailability(
   }
 
   return withSerializableRetry(async (tx) => {
-    // 1. Verify employee belongs to the authenticated workspace.
+    // 1. Confirm that the employee belongs to this workspace.
     const employee = await tx.employee.findFirst({
       where: {
         id: input.employeeId,
@@ -423,45 +446,82 @@ export async function saveAvailability(
       throw new LeaveRequestEmployeeError();
     }
 
-    // 2. Prevent manual availability from overriding approved leave.
+    // 2. Do not overwrite any approved leave that overlaps this range.
     const approvedLeave = await tx.leaveRequest.findFirst({
       where: {
         workspaceId: input.workspaceId,
         employeeId: input.employeeId,
         status: LeaveRequestStatus.APPROVED,
-        startDate: { lte: input.date },
-        endDate: { gte: input.date },
+        startDate: {
+          lte: input.endDate,
+        },
+        endDate: {
+          gte: input.startDate,
+        },
       },
       select: {
         id: true,
+        startDate: true,
+        endDate: true,
       },
     });
 
     if (approvedLeave) {
       throw new LeaveRequestConflictError(
-        "This date belongs to an approved leave request and cannot be manually changed.",
+        `This range overlaps an approved leave request (${approvedLeave.startDate} to ${approvedLeave.endDate}). Manage that leave through the leave-request workflow.`,
       );
     }
 
-    // 3. Check whether availability already exists.
-    const existing = await tx.availability.findFirst({
+    // 3. Fetch existing daily availability records in this range.
+    const existingRecords = await tx.availability.findMany({
       where: {
         workspaceId: input.workspaceId,
         employeeId: input.employeeId,
-        date: input.date,
+        date: {
+          in: dates,
+        },
       },
       select: {
         id: true,
+        date: true,
+        leaveRequestId: true,
       },
     });
 
-    // 4. Update existing availability.
-    if (existing) {
+    // Protect availability records linked to a leave request,
+    // even if the related request has since changed status.
+    const linkedLeaveRecord = existingRecords.find(
+      (record) => record.leaveRequestId !== null,
+    );
+
+    if (linkedLeaveRecord) {
+      throw new LeaveRequestConflictError(
+        `The date ${linkedLeaveRecord.date} is linked to a leave request and cannot be overwritten manually.`,
+      );
+    }
+
+    const existingDates = new Set(
+      existingRecords.map((record) => record.date),
+    );
+
+    const datesToCreate = dates.filter(
+      (date) => !existingDates.has(date),
+    );
+
+    // 4. Update existing manual records in one query.
+    const datesToUpdate = [...existingDates];
+
+    let updatedCount = 0;
+
+    if (datesToUpdate.length > 0) {
       const updated = await tx.availability.updateMany({
         where: {
-          id: existing.id,
           workspaceId: input.workspaceId,
           employeeId: input.employeeId,
+          date: {
+            in: datesToUpdate,
+          },
+          leaveRequestId: null,
         },
         data: {
           kind: input.kind,
@@ -469,30 +529,59 @@ export async function saveAvailability(
         },
       });
 
-      if (updated.count !== 1) {
-        throw new Error("Could not update availability.");
-      }
+      updatedCount = updated.count;
 
-      return {
-        id: existing.id,
-        updated: true,
-      };
+      if (updatedCount !== datesToUpdate.length) {
+        throw new LeaveRequestConflictError(
+          "Some availability records changed while this range was being saved. Please retry.",
+        );
+      }
     }
 
-    // 5. Create new availability.
-    const created = await tx.availability.create({
-      data: {
-        workspaceId: input.workspaceId,
-        employeeId: input.employeeId,
-        date: input.date,
-        kind: input.kind,
-        note,
-      },
-    });
+    // 5. Create only the missing daily records.
+    let createdCount = 0;
+
+    if (datesToCreate.length > 0) {
+      const created = await tx.availability.createMany({
+        data: datesToCreate.map((date) => ({
+          workspaceId: input.workspaceId,
+          employeeId: input.employeeId,
+          date,
+          kind: input.kind,
+          note,
+        })),
+      });
+
+      createdCount = created.count;
+
+      if (createdCount !== datesToCreate.length) {
+        throw new LeaveRequestConflictError(
+          "Not all availability dates could be saved. Please retry.",
+        );
+      }
+    }
+
+    // 6. Revalidate each affected draft roster month in this transaction.
+    const affectedMonths = getAffectedMonths(dates);
+
+    for (const period of affectedMonths) {
+      await revalidateDraftRosterWithClient(
+        tx,
+        input.workspaceId,
+        period.year,
+        period.month,
+      );
+    }
 
     return {
-      id: created.id,
-      updated: false,
+      employeeId: input.employeeId,
+      startDate: input.startDate,
+      endDate: input.endDate,
+      kind: input.kind,
+      createdCount,
+      updatedCount,
+      totalDays: dates.length,
+      affectedMonths,
     };
   });
 }

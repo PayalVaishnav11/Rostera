@@ -218,7 +218,6 @@ model Employee {
   pod                    Pod?                       @relation("PodMembers", fields: [podId, workspaceId], references: [id, workspaceId], onDelete: Restrict)
   ledPods                Pod[]                      @relation("PodLead")
   assignments            Assignment[]
-  eligibilities          EmployeeBrandEligibility[]
   availability           Availability[]
   rosterDays             RosterDay[]
   leaveRequests          LeaveRequest[]
@@ -297,7 +296,6 @@ model BrandProcess {
   criticality   Int                        @default(3) // application validation: 1-5
   isActive      Boolean                    @default(true)
   assignments   Assignment[]
-  eligibilities EmployeeBrandEligibility[]
   coverageRules CoverageRule[]
   allocations   RosterAllocation[]
   conflicts     RosterConflict[]
@@ -359,29 +357,6 @@ model Assignment {
   @@unique([id, workspaceId])
   @@index([employeeId, validFrom, validTo])
   @@index([brandProcessId, validFrom, validTo])
-}
-
-// Eligibility is separate from assignment: being assigned does not
-// automatically mean the employee has completed training or has client
-// authorization. Rostering should require both when this feature is used.
-model EmployeeBrandEligibility {
-  id             String       @id @default(cuid())
-  workspaceId    String
-  employeeId     String
-  brandProcessId String
-  isTrained      Boolean      @default(false)
-  isAuthorized   Boolean      @default(false)
-  trainedAt      DateTime?
-  authorizedAt   DateTime?
-  notes          String?
-  createdAt      DateTime     @default(now())
-  updatedAt      DateTime     @updatedAt
-  employee       Employee     @relation(fields: [employeeId, workspaceId], references: [id, workspaceId], onDelete: Restrict)
-  brandProcess   BrandProcess @relation(fields: [brandProcessId, workspaceId], references: [id, workspaceId], onDelete: Restrict)
-
-  @@unique([id, workspaceId])
-  @@unique([employeeId, brandProcessId])
-  @@index([brandProcessId, isTrained, isAuthorized])
 }
 
 // =====================================================================

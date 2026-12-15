@@ -34,7 +34,7 @@ export function AssignmentSection({
     <SetupSection
       title="Employee assignments"
       eyebrow="Resource allocation"
-      description="Connect employees to the brand-process services they are trained and authorized to cover."
+      description="Connect employees to the brand-process services they are responsible for."
       id="assignments"
     >
       {employees.length === 0 || brandProcesses.length === 0 ? (

@@ -17,6 +17,7 @@ import { StatusBadge } from "@/components/shared/StatusBadge";
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
@@ -122,17 +123,18 @@ export function DayEditForm({
   if (isLocked) {
     return trigger;
   }
+    
+return (
+  <DropdownMenu>
+    <DropdownMenuTrigger render={trigger} />
 
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger render={trigger} />
-
-      <DropdownMenuContent
-        align="start"
-        side="bottom"
-        sideOffset={5}
-        className="w-48"
-      >
+    <DropdownMenuContent
+      align="start"
+      side="bottom"
+      sideOffset={5}
+      className="w-48"
+    >
+      <DropdownMenuGroup>
         <DropdownMenuLabel className="text-xs font-medium text-muted-foreground">
           Change day status
         </DropdownMenuLabel>
@@ -145,11 +147,17 @@ export function DayEditForm({
           return (
             <DropdownMenuItem
               key={option.value}
-              onSelect={() => handleSelect(option.value)}
+              onClick={() => handleSelect(option.value)}
               disabled={pending}
               className="flex cursor-pointer items-center justify-between gap-3 text-sm"
             >
-              <span className={active ? "font-semibold text-foreground" : ""}>
+              <span
+                className={
+                  active
+                    ? "font-semibold text-foreground"
+                    : ""
+                }
+              >
                 {option.label}
               </span>
 
@@ -159,7 +167,9 @@ export function DayEditForm({
             </DropdownMenuItem>
           );
         })}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
+      </DropdownMenuGroup>
+    </DropdownMenuContent>
+  </DropdownMenu>
+);
+
 }

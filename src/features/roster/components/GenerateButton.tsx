@@ -3,7 +3,7 @@
 
 import { useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { CalendarDays, Loader2, Sparkles } from "lucide-react";
+import { Loader2, Sparkles, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 
 import { generateRosterAction } from "@/features/roster/actions";
@@ -28,13 +28,13 @@ export function GenerateButton({
       try {
         const result = await generateRosterAction(year, month);
 
-        toast.success("Roster generated successfully", {
+        toast.success("Roster updated successfully", {
           description: `${result.hardConflicts} hard gaps and ${result.softConflicts} soft notes detected.`,
         });
 
         router.refresh();
       } catch (error) {
-        toast.error("Unable to generate roster", {
+        toast.error("Unable to update roster", {
           description:
             error instanceof Error
               ? error.message
@@ -54,12 +54,12 @@ export function GenerateButton({
       {pending ? (
         <>
           <Loader2 className="size-4 animate-spin" />
-          Generating roster...
+          Updating roster...
         </>
       ) : (
         <>
-          <Sparkles className="size-4" />
-          Generate monthly roster
+          <RefreshCw className="size-4" />
+          Generate / Revalidate roster
         </>
       )}
     </Button>

@@ -1,151 +1,126 @@
-# Rostera – Smart Workforce & Roster Management
+# Rostera – Smart Workforce & Roster Management Platform
 
-**Intelligent workforce scheduling for multi-brand operations.**
+Rostera is a multi-tenant workforce and roster management platform designed to simplify employee scheduling across multiple brands, operational processes, and teams.
 
-Rostera is a workforce and roster management platform designed to simplify employee scheduling across multiple brands, operational processes, and teams. It helps operations teams organize their workforce, manage employee availability, configure operating calendars, generate monthly rosters, and identify staffing gaps before schedules are finalized.
+It helps organizations manage workforce assignments, employee availability, operating calendars, and monthly rosters while identifying staffing gaps and scheduling conflicts.
 
-The platform is being developed as a multi-tenant SaaS application, allowing independent organizations to manage their workforce within isolated company workspaces.
-
----
-
-## Table of Contents
-
-- [Overview](#overview)
-- [Key Capabilities](#key-capabilities)
-- [How Rostera Works](#how-rostera-works)
-- [User Roles](#user-roles)
-- [Multi-Tenant Architecture](#multi-tenant-architecture)
-- [Technology Stack](#technology-stack)
-- [Project Structure](#project-structure)
-- [Getting Started](#getting-started)
-- [Environment Variables](#environment-variables)
-- [Database Architecture](#database-architecture)
-- [Development Roadmap](#development-roadmap)
-- [Contributing](#contributing)
-- [License](#license)
+The platform focuses on making roster generation more structured, transparent, and reliable by considering real-world workforce constraints.
 
 ---
 
-## Overview
+## Application Preview
 
-Managing employee schedules across multiple brands and operational processes can become complicated when each brand follows different working calendars, staffing requirements, and availability rules.
+### Dashboard
+<!-- Replace with your actual dashboard screenshot -->
+![Rostera Dashboard](docs/screenshots/dashboard.png)
 
-Traditional spreadsheet-based scheduling often makes it difficult to:
+### Company Roster
+<!-- Monthly employee roster -->
+![Company Roster](docs/screenshots/company-roster.png)
 
-- Maintain adequate staffing across all operational processes.
-- Coordinate employees working across multiple brands.
-- Account for weekly offs, public holidays, and planned leaves.
-- Identify scheduling conflicts and uncovered shifts.
-- Handle last-minute employee availability changes.
-- Maintain consistent visibility across teams and departments.
+### Conflict Management
+<!-- Hard conflicts and soft preferences -->
+![Roster Conflict Management](docs/screenshots/roster-conflicts.png)
 
-Rostera aims to address these challenges through a centralized, rules-driven workforce scheduling system.
+### Availability Management
+<!-- Leave, comp-off and date-range availability -->
+![Availability Management](docs/screenshots/availability.png)
 
-## Key Capabilities
+### Employee Assignments
+<!-- Employee to brand-process mapping -->
+![Employee Assignments](docs/screenshots/assignments.png)
 
-### 1. Workforce Management
-- Maintain employee profiles and employment information.
+### Coverage Configuration
+<!-- Brand-process operating calendars and staffing rules -->
+![Coverage Configuration](docs/screenshots/coverage-rules.png)
+
+---
+
+## Problem Statement
+
+Organizations managing multiple brands and operational processes often face difficulties maintaining employee schedules manually.
+
+Common challenges include:
+
+- Managing employees across multiple brands and processes.
+- Maintaining different operating calendars for different processes.
+- Handling weekly offs, planned leave, comp-offs, and public holidays.
+- Ensuring minimum staffing requirements are met every day.
+- Identifying coverage gaps when assigned employees become unavailable.
+- Managing changes to an already-generated roster.
+
+Rostera addresses these challenges through centralized workforce management and constraint-aware monthly roster generation.
+
+---
+
+## Key Features
+
+### 1. Multi-Tenant Workspace Architecture
+- Supports multiple organizations through workspace-based isolation.
+- Workspace-scoped data access and role-based permissions.
+- Separate workforce, assignments, brands, processes, and roster data for each workspace.
+
+### 2. Workforce Management
+- Manage employees and their designations.
 - Organize employees into operational pods.
-- Assign pod leads and manage team structures.
-- Configure employee working preferences and capacity limits.
-- Track employee availability.
+- Assign pod leads.
+- Configure employee weekly-off days and weekly-off policies.
+- Maintain employee and team information.
 
-### 2. Multi-Brand & Process Management
-- Manage multiple client brands within a company workspace.
-- Configure operational processes for each brand.
-- Define minimum staffing requirements.
-- Support employees assigned to multiple brands and processes.
-- Maintain employee training and authorization eligibility.
+### 3. Brand & Process Management
+- Manage multiple brands and operational processes.
+- Connect processes to individual brands.
+- Configure process-specific operating calendars.
+- Define minimum daily staffing requirements.
+- Support different operating schedules across processes.
 
-### 3. Operating Calendar Management
-- Configure brand-specific operating calendars.
-- Support different weekly operating schedules.
-- Manage public holidays and date-specific operating rules.
-- Define minimum staffing requirements for specific weekdays or dates.
+### 4. Employee Assignments
+- Assign employees to specific brand-process combinations.
+- Maintain employee responsibility mappings.
+- Support assignment validity periods through the assignment data model.
 
-### 4. Intelligent Roster Generation
-- Generate monthly employee rosters.
-- Consider employee assignments and availability.
-- Account for weekly offs, holidays, approved leaves, and comp-offs.
-- Evaluate staffing requirements across brands and processes.
-- Support employee scheduling preferences and capacity constraints.
+### 5. Availability Management
+- Record planned leave, comp-off, and unavailability.
+- Support date-range availability records.
+- Treat both start and end dates as inclusive.
+- Consider employee availability during roster generation.
 
-### 5. Conflict Detection & Coverage Validation
-- Identify insufficient staffing.
-- Detect uncovered brand/process requirements.
-- Highlight availability and scheduling conflicts.
-- Suggest potential backup employees where eligible.
-- Distinguish mandatory scheduling constraints from employee preferences.
+### 6. Intelligent Roster Generation
+The scheduling engine considers:
 
-### 6. Roster Management
-- Maintain monthly roster drafts.
-- Support manual schedule adjustments.
-- Track roster changes and their sources.
-- Review conflicts before publishing.
-- Maintain roster history.
+- Employee assignments and assignment validity.
+- Mandatory and preferred weekly offs.
+- Employee availability.
+- Public holidays.
+- Brand-process operating calendars.
+- Minimum staffing requirements.
 
----
+It generates monthly employee schedules while checking coverage requirements.
 
-## How Rostera Works
+### 7. Conflict Detection
+Rostera identifies scheduling problems instead of silently generating invalid coverage.
 
-The platform follows a structured workforce planning workflow.
+Examples include:
 
-**Step 1 – Configure**
+- Insufficient assigned employees for a process.
+- Employees unavailable because of leave or other recorded absence.
+- Weekly-off preferences that cannot be accommodated without reducing required coverage.
+- Daily staffing requirements that cannot be satisfied.
 
-Set up the organization's workspace, employees, pods, brands, processes, assignments, operating calendars, holidays, and availability.
+Conflicts are presented with explanations and potential backup suggestions.
 
-**Step 2 – Generate**
+### 8. Interactive Roster Management
+- Company, pod, brand, process, and employee roster views.
+- Calendar and schedule views.
+- Manual roster editing.
+- Draft roster revalidation after relevant scheduling changes.
+- CSV roster export.
 
-Select a planning month and prepare a roster using configured staffing requirements and employee scheduling constraints.
-
-**Step 3 – Validate**
-
-Review coverage, identify conflicts, inspect staffing gaps, and evaluate possible resolutions.
-
-**Step 4 – Publish**
-
-Finalize and publish the reviewed roster for employees and operational teams.
-
----
-
-## User Roles
-
-Rostera is designed around workspace-scoped role-based access control.
-
-| Role | Responsibilities |
-|---|---|
-| Company Admin | Manages the organization's workspace, workforce, brands, processes, assignments, and rosters. |
-| Pod Lead | Manages assigned pods and oversees team scheduling. |
-| Employee | Views personal roster information and relevant availability details. |
-
-Each organization operates within its own workspace. User permissions are associated with their membership in that workspace.
-
----
-
-## Multi-Tenant Architecture
-
-Rostera follows a shared-application, shared-database multi-tenant architecture.
-
-Each registered organization receives an independent workspace.
-
-For example:
-
-- Organization A → Workspace A
-- Organization B → Workspace B
-- Organization C → Workspace C
-
-Each workspace maintains its own:
-
-- Employees and pods
-- Brands and operational processes
-- Assignments and eligibility records
-- Availability and leave requests
-- Operating calendars and holidays
-- Monthly rosters and conflicts
-
-Tenant isolation is enforced through workspace-scoped data relationships, composite database constraints, and server-side authorization.
-
-The same application and database infrastructure can serve multiple organizations without mixing their operational data.
+### 9. Authentication & Authorization
+- Clerk-based authentication.
+- Role-based access control.
+- Workspace-level authorization.
+- Restricted administrative operations.
 
 ---
 
@@ -154,89 +129,132 @@ The same application and database infrastructure can serve multiple organization
 | Category | Technologies |
 |---|---|
 | Frontend | Next.js, React, TypeScript |
-| Styling | Tailwind CSS |
-| Authentication | Clerk |
-| Backend | Next.js Server-side APIs |
+| Styling | Tailwind CSS, shadcn/ui |
+| Backend | Next.js Server Actions and server-side services |
 | Database | PostgreSQL |
-| ORM | Prisma |
-| Database Adapter | Prisma PostgreSQL Adapter |
-| Date Handling | date-fns |
-| Charts | Recharts |
-| Animations | Framer Motion |
+| ORM | Prisma ORM |
+| Authentication | Clerk |
 | Icons | Lucide React |
-| Testing | Vitest |
-| Code Quality | ESLint |
+| Package Manager | npm |
 
 ---
 
-## Project Structure
+## System Architecture
+
+Rostera follows a modular full-stack architecture.
 
 ```text
-rostera/
-│
-├── prisma/
-│   ├── schema.prisma
-│   └── seed.ts
-│
-├── public/
-│   └── assets/
-│
-├── src/
-│   ├── app/
-│   │   ├── api/
-│   │   │   └── v1/
-│   │   ├── roster/
-│   │   ├── setup/
-│   │   ├── sign-in/
-│   │   ├── sign-up/
-│   │   └── layout.tsx
-│   │
-│   ├── components/
-│   │
-│   └── lib/
-│       ├── db.ts
-│       ├── access.ts
-│       └── scheduler.ts
-│
-├── prisma.config.ts
-├── package.json
-├── tsconfig.json
-└── README.md
+                    Rostera
+                       |
+          +------------+------------+
+          |                         |
+      Frontend                 Authentication
+          |                       Clerk
+       Next.js
+          |
+    React Components
+          |
+    Server Actions
+          |
+    Service Layer
+          |
+    Scheduler Engine
+          |
+    Prisma ORM
+          |
+      PostgreSQL
 ```
 
-*The structure above represents the main application areas; individual modules may evolve during development.*
+### Main Application Modules
+
+- **Workforce:** Employees, designations, and pods.
+- **Configuration:** Brands, processes, and coverage rules.
+- **Assignments:** Employee-to-brand-process responsibilities.
+- **Availability:** Leave, comp-off, and unavailability.
+- **Scheduling:** Monthly roster generation and validation.
+- **Conflicts:** Hard coverage gaps and soft preferences.
+- **Reporting:** Roster views and CSV exports.
+
+---
+
+## Roster Generation Workflow
+
+The roster generation engine follows a constraint-aware scheduling workflow.
+
+1. Load workspace-specific employees, assignments, operating calendars, coverage rules, holidays, and availability.
+2. Identify the active employee assignments for the selected roster period.
+3. Determine operating days for each brand-process combination.
+4. Apply employee unavailability and mandatory weekly offs.
+5. Consider preferred weekly offs while protecting minimum staffing requirements.
+6. Calculate daily available staffing for each operating process.
+7. Generate hard conflicts when minimum coverage cannot be satisfied.
+8. Generate roster entries and associated conflict information.
+
+**Scheduling principle:** Mandatory coverage requirements take priority over preferred weekly-off requests. Unresolved hard coverage conflicts must be addressed before publishing a roster.
+
+---
+
+## Database Design
+
+The database uses PostgreSQL with Prisma ORM.
+
+Core entities include:
+
+- Workspace
+- WorkspaceMembership
+- AppUser
+- Employee
+- Designation
+- Pod
+- Brand
+- Process
+- BrandProcess
+- CoverageRule
+- Assignment
+- PublicHoliday
+- Availability
+- LeaveRequest
+- Roster
+- RosterDay
+- RosterAllocation
+- RosterConflict
+- AuditLog
+- WorkspaceInvitation
+
+Workspace-level scoping and composite relationships help maintain tenant isolation and relational integrity.
 
 ---
 
 ## Getting Started
 
-Follow these steps to run Rostera locally.
-
 ### Prerequisites
 
-Make sure you have installed:
-
-- Node.js (compatible with your Next.js version)
+- Node.js (compatible with the project's package configuration)
 - npm
 - PostgreSQL
-- A Clerk application for authentication
+- Clerk application credentials
 
-### 1. Clone the Repository
+### 1. Clone the repository
 
 ```bash
-git clone <your-repository-url>
-cd rostera
+git clone https://github.com/PayalVaishnav11/Rostera.git
+
+cd Rostera
 ```
 
-### 2. Install Dependencies
+### 2. Install dependencies
 
 ```bash
 npm install
 ```
 
-### 3. Configure Environment Variables
+### 3. Configure environment variables
 
-Create a `.env` file in the project root and configure the required environment variables.
+Create a `.env` file in the project root.
+
+Use the `.env.example` file as a reference.
+
+Configure the required database and Clerk credentials.
 
 ```env
 DATABASE_URL="your_postgresql_connection_string"
@@ -246,7 +264,7 @@ NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY="your_clerk_publishable_key"
 CLERK_SECRET_KEY="your_clerk_secret_key"
 ```
 
-Use the credentials from your own PostgreSQL database and Clerk application.
+Add any additional environment variables required by your local configuration.
 
 ### 4. Generate Prisma Client
 
@@ -254,23 +272,66 @@ Use the credentials from your own PostgreSQL database and Clerk application.
 npx prisma generate
 ```
 
-### 5. Synchronize the Database Schema
-
-For a fresh local development database:
+### 5. Apply database migrations
 
 ```bash
-npx prisma db push
+npx prisma migrate dev
 ```
 
-**Note:** `db push` is intended for development schema synchronization. Use a proper migration workflow when preparing production deployments.
-
-### 6. Start the Development Server
+### 6. Start the development server
 
 ```bash
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) in your browser.
+Open:
+
+http://localhost:3000
 
 ---
 
+## Security & Data Integrity
+
+Rostera follows workspace-scoped data access patterns.
+
+Important design considerations include:
+
+- Workspace isolation in database queries.
+- Role-based authorization for administrative actions.
+- Composite relational constraints for tenant-owned records.
+- Server-side validation of scheduling and assignment inputs.
+- Transactional database operations where consistency is required.
+
+---
+
+## Future Enhancements
+
+Potential improvements include:
+
+- Temporary employee assignments and backup coverage workflows.
+- Automated backup allocation and alternative roster suggestions.
+- More advanced scheduling optimization and fairness algorithms.
+- Shift-based scheduling and workload/capacity validation.
+- Leave approval and notification improvements.
+- Roster publishing and approval workflows.
+- Enhanced analytics and workforce utilization reports.
+
+---
+
+## Project Goals
+
+Rostera is being developed with a focus on solving practical workforce scheduling problems through reliable business logic, structured data modeling, and a maintainable multi-tenant architecture.
+
+The primary objective is to make employee roster management more efficient while maintaining visibility into staffing requirements and scheduling conflicts.
+
+---
+
+## Author
+
+**Payal Vaishnav**
+
+Full Stack Developer
+
+GitHub: [PayalVaishnav11](https://github.com/PayalVaishnav11)
+
+Project Repository: [Rostera](https://github.com/PayalVaishnav11/Rostera)

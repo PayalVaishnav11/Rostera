@@ -15,6 +15,14 @@ import { SetupActionForm } from "@/components/forms/SetupActionForm";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+
 import { SetupSection } from "@/features/setup/components/shared/SetupSection";
 import { EmptyState } from "@/features/setup/components/shared/EmptyState";
 
@@ -25,11 +33,132 @@ type AvailabilitySectionProps = Pick<
   "section" | "employees" | "holidays" | "leaves"
 >;
 
-const selectClass =
-  "h-9 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground outline-none transition focus-visible:ring-2 focus-visible:ring-ring";
+type LeaveRecord = SetupProps["leaves"][number];
+
+type AvailabilityGroup = {
+  employee: LeaveRecord["employee"];
+  kind: LeaveRecord["kind"];
+  note: LeaveRecord["note"];
+  startDate: string;
+  endDate: string;
+  totalDays: number;
+  ids: string[];
+};
 
 const darkButtonClass =
   "inline-flex min-h-9 items-center justify-center gap-2 self-end rounded-lg bg-stone-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-stone-800 disabled:cursor-wait disabled:opacity-60";
+
+const fieldLabelClass =
+  "space-y-1.5 text-xs font-medium text-stone-600";
+
+const selectTriggerClass =
+  "h-9 w-full bg-background text-sm";
+
+function addOneDay(date: string): string {
+  const value = new Date(`${date}T00:00:00.000Z`);
+  value.setUTCDate(value.getUTCDate() + 1);
+
+  return value.toISOString().slice(0, 10);
+}
+
+function formatDate(date: string): string {
+  const value = new Date(`${date}T00:00:00.000Z`);
+
+  return new Intl.DateTimeFormat("en-IN", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(value);
+}
+
+/**
+ * Groups consecutive daily availability records.
+ *
+ * The database remains unchanged: each day is still stored
+ * as an individual Availability record.
+ */
+function groupAvailabilityRecords(
+  records: SetupProps["leaves"],
+): AvailabilityGroup[] {
+  const sortedRecords = [...records].sort((a, b) => {
+    const employeeComparison = a.employee.name.localeCompare(
+      b.employee.name,
+    );
+
+    if (employeeComparison !== 0) {
+      return employeeComparison;
+    }
+
+    return a.date.localeCompare(b.date);
+  });
+
+  const groups: AvailabilityGroup[] = [];
+
+  for (const record of sortedRecords) {
+    const previous = groups[groups.length - 1];
+
+    const sameEmployee =
+      previous?.employee.id === record.employee.id;
+
+    const sameKind = previous?.kind === record.kind;
+    const sameNote = previous?.note === record.note;
+
+    const consecutive =
+      previous !== undefined &&
+      addOneDay(previous.endDate) === record.date;
+
+    if (
+      previous &&
+      sameEmployee &&
+      sameKind &&
+      sameNote &&
+      consecutive
+    ) {
+      previous.endDate = record.date;
+      previous.totalDays += 1;
+      previous.ids.push(record.id);
+    } else {
+      groups.push({
+        employee: record.employee,
+        kind: record.kind,
+        note: record.note,
+        startDate: record.date,
+        endDate: record.date,
+        totalDays: 1,
+        ids: [record.id],
+      });
+    }
+  }
+
+  return groups;
+}
+
+function getAvailabilityStyles(kind: string) {
+  switch (kind) {
+    case "LEAVE":
+      return {
+        icon: "bg-rose-50 text-rose-800",
+        badge: "border-rose-200 text-rose-800",
+      };
+
+    case "COMP_OFF":
+      return {
+        icon: "bg-amber-50 text-amber-900",
+        badge: "border-amber-200 text-amber-900",
+      };
+
+    default:
+      return {
+        icon: "bg-stone-100 text-stone-700",
+        badge: "border-stone-200 text-stone-700",
+      };
+  }
+}
+
+function formatAvailabilityKind(kind: string) {
+  return kind.replaceAll("_", " ");
+}
 
 export function AvailabilitySection({
   section,
@@ -37,8 +166,12 @@ export function AvailabilitySection({
   holidays,
   leaves,
 }: AvailabilitySectionProps) {
+  const groupedLeaves = groupAvailabilityRecords(leaves);
+
   return (
     <div className="space-y-5">
+      {/* PUBLIC HOLIDAYS */}
+
       {(!section || section === "holidays") && (
         <SetupSection
           title="Public holidays"
@@ -49,6 +182,7 @@ export function AvailabilitySection({
           <div className="mb-4 rounded-xl border border-teal-100 bg-teal-50/60 p-4">
             <div className="mb-3 flex items-center gap-2">
               <CalendarDays className="size-4 text-teal-800" />
+
               <h3 className="text-sm font-semibold text-teal-900">
                 India holiday calendar
               </h3>
@@ -63,6 +197,7 @@ export function AvailabilitySection({
             >
               <label className="text-xs font-medium text-stone-700">
                 Holiday year
+
                 <Input
                   type="number"
                   name="year"
@@ -110,8 +245,9 @@ export function AvailabilitySection({
                   <p className="truncate text-sm font-medium text-stone-900">
                     {holiday.name}
                   </p>
+
                   <p className="mt-0.5 text-xs text-muted-foreground">
-                    {holiday.date}
+                    {formatDate(holiday.date)}
                   </p>
                 </div>
 
@@ -128,11 +264,13 @@ export function AvailabilitySection({
         </SetupSection>
       )}
 
+      {/* EMPLOYEE AVAILABILITY */}
+
       {section === "leave" && (
         <SetupSection
           title="Planned leave / comp-off"
           eyebrow="Availability"
-          description="Record a known employee absence so roster generation can treat them as unavailable."
+          description="Record an employee's planned absence over one or more days. Every date in the range is treated as unavailable during roster generation."
           id="leave"
         >
           {employees.length === 0 ? (
@@ -143,94 +281,190 @@ export function AvailabilitySection({
           ) : (
             <SetupActionForm
               action={createLeaveAction}
-              successMessage="Availability record saved."
+              successMessage="Availability date range saved and affected draft rosters revalidated."
               submitLabel="Save availability"
-              className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-[1.2fr_1fr_1fr_1.5fr_auto]"
+              className="mb-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-[1.2fr_1fr_1fr_1fr_1.5fr_auto]"
               buttonClassName={darkButtonClass}
             >
-              <select
-                name="employeeId"
-                required
-                aria-label="Employee"
-                className={selectClass}
-              >
-                {employees.map((employee) => (
-                  <option key={employee.id} value={employee.id}>
-                    {employee.name}
-                  </option>
-                ))}
-              </select>
+              {/* EMPLOYEE */}
 
-              <Input
-                type="date"
-                name="date"
-                required
-                aria-label="Date"
-              />
+              <label className={fieldLabelClass}>
+                Employee
 
-              <select
-                name="kind"
-                aria-label="Availability type"
-                className={selectClass}
-                defaultValue="LEAVE"
-              >
-                <option value="LEAVE">Leave</option>
-                <option value="COMP_OFF">Comp-off</option>
-                <option value="UNAVAILABLE">Unavailable</option>
-              </select>
+                <Select
+                  name="employeeId"
+                  required
+                  defaultValue=""
+                >
+                  <SelectTrigger className={selectTriggerClass}>
+                    <SelectValue placeholder="Select employee" />
+                  </SelectTrigger>
 
-              <Input
-                name="note"
-                placeholder="Note (optional)"
-              />
+                  <SelectContent
+                    side="bottom"
+                    align="start"
+                    sideOffset={4}
+                    className="max-h-64"
+                  >
+                    {employees.map((employee) => (
+                      <SelectItem
+                        key={employee.id}
+                        value={employee.id}
+                      >
+                        {employee.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </label>
+
+              {/* START DATE */}
+
+              <label className={fieldLabelClass}>
+                Start date
+
+                <Input
+                  type="date"
+                  name="startDate"
+                  required
+                  aria-label="Start date"
+                  className="h-9"
+                />
+              </label>
+
+              {/* END DATE */}
+
+              <label className={fieldLabelClass}>
+                End date
+
+                <Input
+                  type="date"
+                  name="endDate"
+                  required
+                  aria-label="End date"
+                  className="h-9"
+                />
+              </label>
+
+              {/* AVAILABILITY TYPE */}
+
+              <label className={fieldLabelClass}>
+                Availability type
+
+                <Select
+                  name="kind"
+                  required
+                  defaultValue="LEAVE"
+                >
+                  <SelectTrigger className={selectTriggerClass}>
+                    <SelectValue placeholder="Select type" />
+                  </SelectTrigger>
+
+                  <SelectContent
+                    side="bottom"
+                    align="start"
+                    sideOffset={4}
+                    className="max-h-64"  
+                  >
+                    <SelectItem value="LEAVE">
+                      Leave
+                    </SelectItem>
+
+                    <SelectItem value="COMP_OFF">
+                      Comp-off
+                    </SelectItem>
+
+                    <SelectItem value="UNAVAILABLE">
+                      Unavailable
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+              </label>
+
+              {/* NOTE */}
+
+              <label className={fieldLabelClass}>
+                Reason / note
+
+                <Input
+                  name="note"
+                  maxLength={1000}
+                  placeholder="Reason / note (optional)"
+                  aria-label="Availability note"
+                  className="h-9"
+                />
+              </label>
             </SetupActionForm>
           )}
 
-          <ul className="max-h-[380px] divide-y divide-stone-100 overflow-auto rounded-xl border border-stone-200">
-            {leaves.map((leave) => (
-              <li
-                key={leave.id}
-                className="flex items-center gap-3 px-4 py-3 transition hover:bg-stone-50/70"
-              >
-                <span
-                  className={`grid size-10 shrink-0 place-items-center rounded-lg ${
-                    leave.kind === "LEAVE"
-                      ? "bg-rose-50 text-rose-800"
-                      : leave.kind === "COMP_OFF"
-                        ? "bg-amber-50 text-amber-900"
-                        : "bg-stone-100 text-stone-700"
-                  }`}
+          <div className="mb-4 space-y-1 text-xs text-muted-foreground">
+            <p>
+              Both dates are inclusive. Maximum range: 90 calendar days.
+            </p>
+
+            <p>
+              Approved leave requests cannot be overwritten here.
+            </p>
+          </div>
+
+          {/* GROUPED AVAILABILITY RECORDS */}
+
+          <div className="mb-3 flex items-center justify-between gap-3">
+            <h3 className="text-sm font-semibold text-stone-800">
+              Recorded availability
+            </h3>
+
+            <Badge variant="secondary">
+              {groupedLeaves.length}{" "}
+              {groupedLeaves.length === 1 ? "range" : "ranges"}
+            </Badge>
+          </div>
+
+          <ul className="max-h-[420px] divide-y divide-stone-100 overflow-auto rounded-xl border border-stone-200">
+            {groupedLeaves.map((group) => {
+              const styles = getAvailabilityStyles(group.kind);
+
+              return (
+                <li
+                  key={group.ids[0]}
+                  className="flex items-center gap-3 px-4 py-3 transition hover:bg-stone-50/70"
                 >
-                  <Clock3 className="size-4" />
-                </span>
+                  <span
+                    className={`grid size-10 shrink-0 place-items-center rounded-lg ${styles.icon}`}
+                  >
+                    <Clock3 className="size-4" />
+                  </span>
 
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium text-stone-900">
-                    {leave.employee.name} · {leave.kind.replaceAll("_", " ")}
-                  </p>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium text-stone-900">
+                      {group.employee.name} ·{" "}
+                      {formatAvailabilityKind(group.kind)}
+                    </p>
 
-                  <p className="mt-0.5 truncate text-xs text-muted-foreground">
-                    {leave.date}
-                    {leave.note ? ` · ${leave.note}` : ""}
-                  </p>
-                </div>
+                    <p className="mt-0.5 text-xs text-muted-foreground">
+                      {group.startDate === group.endDate
+                        ? formatDate(group.startDate)
+                        : `${formatDate(group.startDate)} – ${formatDate(group.endDate)}`}
+                    </p>
 
-                <Badge
-                  variant="outline"
-                  className={
-                    leave.kind === "LEAVE"
-                      ? "border-rose-200 text-rose-800"
-                      : leave.kind === "COMP_OFF"
-                        ? "border-amber-200 text-amber-900"
-                        : ""
-                  }
-                >
-                  {leave.kind.replaceAll("_", " ")}
-                </Badge>
-              </li>
-            ))}
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      {group.totalDays}{" "}
+                      {group.totalDays === 1 ? "day" : "days"}
+                      {group.note ? ` · ${group.note}` : ""}
+                    </p>
+                  </div>
 
-            {leaves.length === 0 && (
+                  <Badge
+                    variant="outline"
+                    className={styles.badge}
+                  >
+                    {formatAvailabilityKind(group.kind)}
+                  </Badge>
+                </li>
+              );
+            })}
+
+            {groupedLeaves.length === 0 && (
               <li className="px-4 py-10 text-center text-sm text-muted-foreground">
                 No availability records yet.
               </li>

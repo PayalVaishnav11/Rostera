@@ -1,16 +1,260 @@
-import { DaySource,DayStatus, Prisma } from "@prisma/client";
+
+import {
+  DaySource,
+  DayStatus,
+  Prisma,
+} from "@prisma/client";
+
 import { prisma } from "@/lib/db/prisma";
 import { generateRoster } from "@/lib/scheduler/engine";
+
 import {
-  loadSchedulerInput,
   loadSchedulerInputWithClient,
 } from "./input";
-import { assertWorkspace, getAvailabilityKind, getDayKey, getDayStatus, getMonthDateRange, validatePeriod } from "./shared";
+
+import {
+  assertWorkspace,
+  getDayKey,
+  getDayStatus,
+  getMonthDateRange,
+  validatePeriod,
+} from "./shared";
 
 // --------------------------------------------------
+// TRANSACTION CONFIGURATION
+// --------------------------------------------------
 
+const ROSTER_TRANSACTION_OPTIONS = {
+  isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+  maxWait: 10_000,
+  timeout: 30_000,
+} as const;
 
+// --------------------------------------------------
+// INTERNAL HELPERS
+// --------------------------------------------------
 
+function isAssignmentActiveOnDate(
+  assignment: {
+    validFrom: string | null;
+    validTo: string | null;
+  },
+  date: string,
+): boolean {
+  return (
+    (assignment.validFrom === null ||
+      assignment.validFrom <= date) &&
+    (assignment.validTo === null ||
+      assignment.validTo >= date)
+  );
+}
+
+/**
+ * Validate scheduler output before persisting it.
+ *
+ * This is a defensive persistence check. The scheduler remains
+ * responsible for making the actual staffing decisions.
+ */
+function validateGeneratedResult(
+  input: Awaited<
+    ReturnType<typeof loadSchedulerInputWithClient>
+  >,
+  result: ReturnType<typeof generateRoster>,
+  year: number,
+  month: number,
+): void {
+  const { startDate, endDate } = getMonthDateRange(year, month);
+
+  const employeeIds = new Set(
+    input.employees.map((employee) => employee.id),
+  );
+
+  const brandProcesses = new Map(
+    input.brandProcesses.map((bp) => [bp.id, bp]),
+  );
+
+  const dayStatuses = new Map(
+    result.days.map((day) => [
+      getDayKey(day.employeeId, day.date),
+      day.status,
+    ]),
+  );
+
+  const seenDayKeys = new Set<string>();
+
+  for (const day of result.days) {
+    if (!employeeIds.has(day.employeeId)) {
+      throw new Error(
+        `Scheduler returned a roster day for an unknown or inactive employee: ${day.employeeId}.`,
+      );
+    }
+
+    if (day.date < startDate || day.date > endDate) {
+      throw new Error(
+        `Scheduler returned a roster day outside the selected month: ${day.date}.`,
+      );
+    }
+
+    const key = getDayKey(day.employeeId, day.date);
+
+    if (seenDayKeys.has(key)) {
+      throw new Error(
+        `Scheduler returned duplicate roster days for employee ${day.employeeId} on ${day.date}.`,
+      );
+    }
+
+    seenDayKeys.add(key);
+  }
+
+  const seenAllocationKeys = new Set<string>();
+
+  for (const allocation of result.allocations) {
+    const { employeeId, date, brandProcessId } = allocation;
+
+    if (!employeeIds.has(employeeId)) {
+      throw new Error(
+        `Scheduler returned an allocation for an unknown or inactive employee: ${employeeId}.`,
+      );
+    }
+
+    if (date < startDate || date > endDate) {
+      throw new Error(
+        `Scheduler returned an allocation outside the selected month: ${date}.`,
+      );
+    }
+
+    const bp = brandProcesses.get(brandProcessId);
+
+    if (!bp) {
+      throw new Error(
+        `Scheduler returned an allocation for an inactive or unknown brand-process: ${brandProcessId}.`,
+      );
+    }
+
+    const dayKey = getDayKey(employeeId, date);
+    const dayStatus = dayStatuses.get(dayKey);
+
+    if (dayStatus !== "WORKING") {
+      throw new Error(
+        `Invalid allocation: employee ${employeeId} is not working on ${date}.`,
+      );
+    }
+
+    const hasActiveAssignment = bp.assignmentPeriods
+      ? bp.assignmentPeriods.some(
+          (assignment) =>
+            assignment.employeeId === employeeId &&
+            isAssignmentActiveOnDate(assignment, date),
+        )
+      : bp.assigneeIds.includes(employeeId);
+
+    if (!hasActiveAssignment) {
+      throw new Error(
+        `Invalid allocation: employee ${employeeId} has no active assignment for ${bp.brandName} / ${bp.processName} on ${date}.`,
+      );
+    }
+
+    const allocationKey = [
+      employeeId,
+      date,
+      brandProcessId,
+    ].join("|");
+
+    if (seenAllocationKeys.has(allocationKey)) {
+      throw new Error(
+        `Scheduler returned a duplicate allocation for employee ${employeeId} on ${date}.`,
+      );
+    }
+
+    seenAllocationKeys.add(allocationKey);
+  }
+}
+
+function buildAvailabilityKeys(
+  input: Awaited<
+    ReturnType<typeof loadSchedulerInputWithClient>
+  >,
+): Set<string> {
+  return new Set(
+    input.availability.map((item) =>
+      getDayKey(item.employeeId, item.date),
+    ),
+  );
+}
+
+function getPreservedDays(
+  days: Array<{
+    employeeId: string;
+    date: string;
+    status: DayStatus;
+    source: DaySource;
+    isLocked: boolean;
+    isManualOverride: boolean;
+    allocations: Array<{
+      source: string;
+      brandProcessId: string;
+    }>;
+  }>,
+) {
+  return new Map(
+    days
+      .filter((day) => {
+        const hasManualAllocation = day.allocations.some(
+          (allocation) => allocation.source !== "GENERATED",
+        );
+
+        return (
+          day.isLocked ||
+          day.isManualOverride ||
+          day.source === DaySource.MANUAL ||
+          hasManualAllocation
+        );
+      })
+      .map((day) => [
+        getDayKey(day.employeeId, day.date),
+        day,
+      ]),
+  );
+}
+
+function getConflictKey(item: {
+  date: string;
+  brandProcessId: string | null;
+  severity: string;
+  message: string;
+}) {
+  return [
+    item.date,
+    item.brandProcessId ?? "",
+    item.severity,
+    item.message,
+  ].join("|");
+}
+
+function isPrismaError(
+  error: unknown,
+  code: string,
+): error is Prisma.PrismaClientKnownRequestError {
+  return (
+    error instanceof Prisma.PrismaClientKnownRequestError &&
+    error.code === code
+  );
+}
+
+// --------------------------------------------------
+// CREATE A NEW MONTHLY ROSTER
+// --------------------------------------------------
+
+/**
+ * Generates and saves a new monthly roster.
+ *
+ * Important:
+ * - Scheduler input is loaded inside the transaction.
+ * - Generation uses that transaction's consistent database view.
+ * - Roster, days, allocations and conflicts are saved atomically.
+ * - Existing rosters are never silently overwritten.
+ * - Published rosters cannot be regenerated.
+ */
 export async function generateAndSaveRoster(
   workspaceId: string,
   year: number,
@@ -19,49 +263,11 @@ export async function generateAndSaveRoster(
   assertWorkspace(workspaceId);
   validatePeriod(year, month);
 
-  // 1. Check whether a roster already exists.
-  const existing = await prisma.roster.findFirst({
-    where: {
-      workspaceId,
-      year,
-      month,
-    },
-    select: {
-      id: true,
-      status: true,
-    },
-  });
-
-  if (existing) {
-    throw new Error(
-      existing.status === "PUBLISHED"
-        ? "This roster is already published and cannot be regenerated."
-        : "A roster already exists for this month. Use revalidation instead.",
-    );
-  }
-
-  // 2. Load scheduling inputs.
-  const input = await loadSchedulerInput(
-    workspaceId,
-    year,
-    month,
-  );
-
-  // 3. Generate days, allocations and conflicts.
-  const result = generateRoster(input);
-
-  const availabilityKeys = new Set(
-    input.availability.map((item) =>
-      getDayKey(item.employeeId, item.date),
-    ),
-  );
-
-  // 4. Save everything atomically.
   try {
     return await prisma.$transaction(
       async (tx) => {
-        // Double-check for concurrent roster creation.
-        const current = await tx.roster.findFirst({
+        // 1. Check whether a roster already exists.
+        const existing = await tx.roster.findFirst({
           where: {
             workspaceId,
             year,
@@ -69,18 +275,41 @@ export async function generateAndSaveRoster(
           },
           select: {
             id: true,
+            status: true,
           },
         });
 
-        if (current) {
+        if (existing) {
           throw new Error(
-            "A roster was created for this month by another request. Refresh and try again.",
+            existing.status === "PUBLISHED"
+              ? "This roster is already published and cannot be regenerated."
+              : "A roster already exists for this month. Use revalidation instead.",
           );
         }
 
+        // 2. Load all scheduler input inside this transaction.
+        const input = await loadSchedulerInputWithClient(
+          tx,
+          workspaceId,
+          year,
+          month,
+        );
+
+        // 3. Generate the monthly schedule.
+        const result = generateRoster(input);
+
+        // 4. Validate the scheduler output before writing.
+        validateGeneratedResult(
+          input,
+          result,
+          year,
+          month,
+        );
+
+        const availabilityKeys = buildAvailabilityKeys(input);
         const now = new Date();
 
-        // 5. Create roster, days and conflicts.
+        // 5. Create the parent roster.
         const roster = await tx.roster.create({
           data: {
             workspaceId,
@@ -88,52 +317,57 @@ export async function generateAndSaveRoster(
             month,
             status: "DRAFT",
             generatedAt: now,
-
-            days: {
-              create: result.days.map((day) => {
-                const key = getDayKey(
-                  day.employeeId,
-                  day.date,
-                );
-
-                const hasAvailability =
-                  availabilityKeys.has(key);
-
-                return {
-                  workspaceId,
-                  employeeId: day.employeeId,
-                  date: day.date,
-                  status: day.status,
-                  source: hasAvailability
-                    ? DaySource.AVAILABILITY
-                    : DaySource.GENERATED,
-                  isManualOverride: false,
-                };
-              }),
-            },
-
-            conflicts: {
-              create: result.conflicts.map((item) => ({
-                workspaceId,
-                date: item.date,
-                brandProcessId:
-                  item.brandProcessId || null,
-                brandName: item.brandName,
-                processName: item.processName,
-                severity: item.severity,
-                message: item.message,
-                requiredStaff: item.requiredStaff,
-                availableStaff: item.availableStaff,
-                backupSuggestion: item.backupSuggestion,
-              })),
-            },
           },
           select: {
             id: true,
+            workspaceId: true,
           },
         });
 
-        // 6. Fetch created roster days to obtain their IDs.
+        // 6. Create roster days.
+        if (result.days.length > 0) {
+          await tx.rosterDay.createMany({
+            data: result.days.map((day) => {
+              const key = getDayKey(
+                day.employeeId,
+                day.date,
+              );
+
+              return {
+                workspaceId: roster.workspaceId,
+                rosterId: roster.id,
+                employeeId: day.employeeId,
+                date: day.date,
+                status: day.status,
+                source: availabilityKeys.has(key)
+                  ? DaySource.AVAILABILITY
+                  : DaySource.GENERATED,
+                isManualOverride: false,
+              };
+            }),
+          });
+        }
+
+        // 7. Create conflicts.
+        if (result.conflicts.length > 0) {
+          await tx.rosterConflict.createMany({
+            data: result.conflicts.map((item) => ({
+              workspaceId: roster.workspaceId,
+              rosterId: roster.id,
+              date: item.date,
+              brandProcessId: item.brandProcessId || null,
+              brandName: item.brandName,
+              processName: item.processName,
+              severity: item.severity,
+              message: item.message,
+              requiredStaff: item.requiredStaff,
+              availableStaff: item.availableStaff,
+              backupSuggestion: item.backupSuggestion,
+            })),
+          });
+        }
+
+        // 8. Fetch created roster-day IDs.
         const createdDays = await tx.rosterDay.findMany({
           where: {
             workspaceId,
@@ -153,7 +387,7 @@ export async function generateAndSaveRoster(
           ]),
         );
 
-        // 7. Prepare automatic allocations.
+        // 9. Prepare generated allocations.
         const allocationData = result.allocations.map(
           (allocation) => {
             const key = getDayKey(
@@ -170,24 +404,23 @@ export async function generateAndSaveRoster(
             }
 
             return {
-              workspaceId,
+              workspaceId: roster.workspaceId,
               rosterDayId,
-              brandProcessId:
-                allocation.brandProcessId,
+              brandProcessId: allocation.brandProcessId,
               source: "GENERATED" as const,
               isTemporary: false,
             };
           },
         );
 
-        // 8. Save allocations.
+        // 10. Save allocations.
         if (allocationData.length > 0) {
           await tx.rosterAllocation.createMany({
             data: allocationData,
           });
         }
 
-        // 9. Return the complete generated roster.
+        // 11. Return the complete roster.
         return tx.roster.findFirstOrThrow({
           where: {
             id: roster.id,
@@ -209,26 +442,19 @@ export async function generateAndSaveRoster(
           },
         });
       },
-      {
-        isolationLevel:
-          Prisma.TransactionIsolationLevel.Serializable,
-      },
+      ROSTER_TRANSACTION_OPTIONS,
     );
   } catch (error) {
-    if (
-      error instanceof Prisma.PrismaClientKnownRequestError
-    ) {
-      if (error.code === "P2002") {
-        throw new Error(
-          "A roster already exists for this workspace and month.",
-        );
-      }
+    if (isPrismaError(error, "P2002")) {
+      throw new Error(
+        "A roster already exists for this workspace and month. Refresh and try again.",
+      );
+    }
 
-      if (error.code === "P2034") {
-        throw new Error(
-          "Another operation modified the roster simultaneously. Please refresh and try again.",
-        );
-      }
+    if (isPrismaError(error, "P2034")) {
+      throw new Error(
+        "Another operation modified scheduling data simultaneously. Refresh and try again.",
+      );
     }
 
     throw error;
@@ -239,13 +465,13 @@ export async function generateAndSaveRoster(
 // REVALIDATE AN EXISTING DRAFT ROSTER
 // --------------------------------------------------
 
-
 /**
- * Revalidates an existing draft roster using an existing transaction.
+ * Revalidates an existing draft roster using an existing
+ * Prisma transaction.
  *
- * Returns null when no roster exists. It deliberately does not generate
- * a new roster, because callers may be approving leave requests and
- * must not create a roster unexpectedly inside that workflow.
+ * Returns null when no roster exists.
+ *
+ * This helper deliberately does not create a new roster.
  */
 export async function revalidateDraftRosterWithClient(
   tx: Prisma.TransactionClient,
@@ -256,7 +482,7 @@ export async function revalidateDraftRosterWithClient(
   assertWorkspace(workspaceId);
   validatePeriod(year, month);
 
-  // 1. Load the existing roster inside the transaction.
+  // 1. Load the existing roster.
   const roster = await tx.roster.findFirst({
     where: {
       workspaceId,
@@ -268,6 +494,7 @@ export async function revalidateDraftRosterWithClient(
         include: {
           allocations: {
             select: {
+              id: true,
               source: true,
               brandProcessId: true,
             },
@@ -278,7 +505,6 @@ export async function revalidateDraftRosterWithClient(
     },
   });
 
-  // Do not generate a roster inside this helper.
   if (!roster) {
     return null;
   }
@@ -289,8 +515,7 @@ export async function revalidateDraftRosterWithClient(
     );
   }
 
-  // 2. Load scheduling inputs using the SAME transaction.
-  // This includes availability records inserted earlier in the transaction.
+  // 2. Load fresh scheduling input using the same transaction.
   const input = await loadSchedulerInputWithClient(
     tx,
     workspaceId,
@@ -298,38 +523,25 @@ export async function revalidateDraftRosterWithClient(
     month,
   );
 
-  // 3. Identify days that must be preserved.
-  const preservedDays = new Map(
-    roster.days
-      .filter((day) => {
-        const hasManualAllocation = day.allocations.some(
-          (allocation) => allocation.source !== "GENERATED",
-        );
+  // 3. Identify manually maintained days.
+  const preservedDays = getPreservedDays(roster.days);
 
-        return (
-          day.isManualOverride ||
-          day.source === DaySource.MANUAL ||
-          day.isLocked ||
-          hasManualAllocation
-        );
-      })
-      .map((day) => [
-        getDayKey(day.employeeId, day.date),
-        day,
-      ]),
-  );
-
-  // 4. Prepare scheduler overrides.
+  // 4. Prepare scheduler day overrides.
   const overrides: Record<string, DayStatus> = {};
 
   for (const [key, day] of preservedDays) {
     overrides[key] = day.status;
   }
 
-  // Availability takes precedence over ordinary manual overrides.
-  // It must not silently override locked days or manually allocated days.
+  // Availability changes take precedence over ordinary manual
+  // overrides, but cannot silently invalidate locked or manually
+  // allocated days.
   for (const item of input.availability) {
-    const key = getDayKey(item.employeeId, item.date);
+    const key = getDayKey(
+      item.employeeId,
+      item.date,
+    );
+
     const preservedDay = preservedDays.get(key);
 
     if (preservedDay?.isLocked) {
@@ -345,18 +557,25 @@ export async function revalidateDraftRosterWithClient(
 
     if (preservedDay && hasManualAllocation) {
       throw new Error(
-        "An availability change conflicts with a manually maintained allocation. Remove or reassign that allocation before revalidating.",
+        `Availability on ${item.date} conflicts with a manually maintained allocation. Remove or reassign that allocation before revalidating.`,
       );
     }
 
     overrides[key] = getDayStatus(item.kind);
   }
 
-  // 5. Generate updated days, allocations and conflicts.
+  // 5. Generate the updated schedule.
   const result = generateRoster({
     ...input,
     dayOverrides: overrides,
   });
+
+  validateGeneratedResult(
+    input,
+    result,
+    year,
+    month,
+  );
 
   // 6. Merge generated days with preserved days.
   const desiredDays = new Map<
@@ -375,8 +594,8 @@ export async function revalidateDraftRosterWithClient(
     );
   }
 
-  // Preserve manually maintained days even if an employee
-  // is no longer part of the active scheduler input.
+  // Preserve manually maintained days even if their employee
+  // is no longer in the active scheduler input.
   for (const [key, day] of preservedDays) {
     if (!desiredDays.has(key)) {
       desiredDays.set(key, {
@@ -387,26 +606,17 @@ export async function revalidateDraftRosterWithClient(
     }
   }
 
-  const availabilityKeys = new Set(
-    input.availability.map((item) =>
-      getDayKey(item.employeeId, item.date),
-    ),
-  );
+  const availabilityKeys = buildAvailabilityKeys(input);
 
-  // 7. Preserve previous conflict resolutions.
+  // 7. Keep previous conflict resolution information.
   const previousConflicts = new Map(
     roster.conflicts.map((item) => [
-      [
-        item.date,
-        item.brandProcessId ?? "",
-        item.severity,
-        item.message,
-      ].join("|"),
+      getConflictKey(item),
       item,
     ]),
   );
 
-  // 8. Recheck roster version inside the transaction.
+  // 8. Check roster version before modifying existing data.
   const currentRoster = await tx.roster.findFirst({
     where: {
       id: roster.id,
@@ -424,7 +634,9 @@ export async function revalidateDraftRosterWithClient(
   }
 
   if (currentRoster.status !== "DRAFT") {
-    throw new Error("Published rosters cannot be revalidated.");
+    throw new Error(
+      "Published rosters cannot be revalidated.",
+    );
   }
 
   if (
@@ -436,6 +648,7 @@ export async function revalidateDraftRosterWithClient(
     );
   }
 
+  // 9. Load existing days and their allocations.
   const existingDays = await tx.rosterDay.findMany({
     where: {
       workspaceId,
@@ -452,8 +665,6 @@ export async function revalidateDraftRosterWithClient(
     },
   });
 
-  const desiredKeys = new Set(desiredDays.keys());
-
   const currentDaysByKey = new Map(
     existingDays.map((day) => [
       getDayKey(day.employeeId, day.date),
@@ -461,7 +672,11 @@ export async function revalidateDraftRosterWithClient(
     ]),
   );
 
-  // 9. Delete obsolete generated days only.
+  const desiredKeys = new Set(desiredDays.keys());
+
+  // 10. Identify obsolete generated days.
+  const obsoleteDayIds: string[] = [];
+
   for (const existingDay of existingDays) {
     const key = getDayKey(
       existingDay.employeeId,
@@ -478,44 +693,63 @@ export async function revalidateDraftRosterWithClient(
       );
 
     const mustPreserve =
+      existingDay.isLocked ||
       existingDay.isManualOverride ||
       existingDay.source === DaySource.MANUAL ||
-      existingDay.isLocked ||
       hasManualAllocation;
 
-    if (mustPreserve) {
-      continue;
+    if (!mustPreserve) {
+      obsoleteDayIds.push(existingDay.id);
     }
+  }
 
+  // Delete generated allocations before deleting their days.
+  if (obsoleteDayIds.length > 0) {
     await tx.rosterAllocation.deleteMany({
       where: {
         workspaceId,
-        rosterDayId: existingDay.id,
+        rosterDayId: {
+          in: obsoleteDayIds,
+        },
         source: "GENERATED",
       },
     });
 
-    const deleted = await tx.rosterDay.deleteMany({
+    const deletedDays = await tx.rosterDay.deleteMany({
       where: {
-        id: existingDay.id,
+        id: {
+          in: obsoleteDayIds,
+        },
         workspaceId,
         rosterId: roster.id,
         isLocked: false,
       },
     });
 
-    if (deleted.count !== 1) {
+    if (deletedDays.count !== obsoleteDayIds.length) {
       throw new Error(
-        "A roster day changed during revalidation. Refresh and try again.",
+        "Some roster days changed during revalidation. Refresh and try again.",
       );
     }
   }
 
-  // 10. Create or update desired roster days.
+  // 11. Prepare existing-day updates and missing-day inserts.
+  const updateGroups = new Map<
+    string,
+    {
+      ids: string[];
+      status: DayStatus;
+      source: DaySource;
+      isManualOverride: boolean;
+    }
+  >();
+
+  const newDays: Prisma.RosterDayCreateManyInput[] = [];
+
   for (const [key, day] of desiredDays) {
     const existingDay = currentDaysByKey.get(key);
 
-    // Never modify a locked day.
+    // Locked days are never changed.
     if (existingDay?.isLocked) {
       continue;
     }
@@ -536,43 +770,74 @@ export async function revalidateDraftRosterWithClient(
         ? DaySource.MANUAL
         : DaySource.GENERATED;
 
-    if (existingDay) {
-      const updatedDay = await tx.rosterDay.updateMany({
-        where: {
-          id: existingDay.id,
-          workspaceId,
-          rosterId: roster.id,
-          isLocked: false,
-        },
-        data: {
-          status: day.status,
-          source,
-          isManualOverride: manualOverride,
-        },
+    if (!existingDay) {
+      newDays.push({
+        workspaceId,
+        rosterId: roster.id,
+        employeeId: day.employeeId,
+        date: day.date,
+        status: day.status,
+        source,
+        isManualOverride: false,
       });
 
-      if (updatedDay.count !== 1) {
-        throw new Error(
-          "Roster day changed during revalidation. Refresh and try again.",
-        );
-      }
+      continue;
+    }
+
+    const groupKey = [
+      day.status,
+      source,
+      String(manualOverride),
+    ].join("|");
+
+    const group = updateGroups.get(groupKey);
+
+    if (group) {
+      group.ids.push(existingDay.id);
     } else {
-      await tx.rosterDay.create({
-        data: {
-          workspaceId,
-          rosterId: roster.id,
-          employeeId: day.employeeId,
-          date: day.date,
-          status: day.status,
-          source,
-          isManualOverride: false,
-        },
+      updateGroups.set(groupKey, {
+        ids: [existingDay.id],
+        status: day.status,
+        source,
+        isManualOverride: manualOverride,
       });
     }
   }
 
-  // 11. Reconcile generated allocations.
-  // Fetch days again because some may have just been created.
+  // 12. Apply grouped updates.
+  for (const group of updateGroups.values()) {
+    const updated = await tx.rosterDay.updateMany({
+      where: {
+        id: {
+          in: group.ids,
+        },
+        workspaceId,
+        rosterId: roster.id,
+        isLocked: false,
+      },
+      data: {
+        status: group.status,
+        source: group.source,
+        isManualOverride: group.isManualOverride,
+      },
+    });
+
+    if (updated.count !== group.ids.length) {
+      throw new Error(
+        "Some roster days changed during revalidation. Refresh and try again.",
+      );
+    }
+  }
+
+  // 13. Insert missing days.
+  if (newDays.length > 0) {
+    await tx.rosterDay.createMany({
+      data: newDays,
+      skipDuplicates: true,
+    });
+  }
+
+  // 14. Reload days after inserts and updates.
   const rosterDays = await tx.rosterDay.findMany({
     where: {
       workspaceId,
@@ -599,7 +864,7 @@ export async function revalidateDraftRosterWithClient(
     ]),
   );
 
-  // Build the set of manually maintained allocations.
+  // 15. Record manually maintained allocation keys.
   const manualAllocationKeys = new Set<string>();
 
   for (const day of rosterDays) {
@@ -612,23 +877,24 @@ export async function revalidateDraftRosterWithClient(
     }
   }
 
-  // Remove old generated allocations from unlocked days.
-  // Manual allocations and locked-day allocations remain untouched.
-  for (const day of rosterDays) {
-    if (day.isLocked) {
-      continue;
-    }
+  // 16. Delete generated allocations from unlocked days.
+  const unlockedDayIds = rosterDays
+    .filter((day) => !day.isLocked)
+    .map((day) => day.id);
 
+  if (unlockedDayIds.length > 0) {
     await tx.rosterAllocation.deleteMany({
       where: {
         workspaceId,
-        rosterDayId: day.id,
+        rosterDayId: {
+          in: unlockedDayIds,
+        },
         source: "GENERATED",
       },
     });
   }
 
-  // Convert scheduler allocation plans into database records.
+  // 17. Recreate generated allocations.
   const allocationRecords = result.allocations.flatMap(
     (allocation) => {
       const key = getDayKey(
@@ -642,7 +908,8 @@ export async function revalidateDraftRosterWithClient(
         return [];
       }
 
-      // Manual allocation takes precedence for the same process.
+      // Do not duplicate a manually maintained allocation
+      // for the same employee-day and brand-process.
       if (
         manualAllocationKeys.has(
           `${rosterDay.id}|${allocation.brandProcessId}`,
@@ -670,8 +937,8 @@ export async function revalidateDraftRosterWithClient(
     });
   }
 
-  // 12. Replace calculated conflicts while retaining
-  // resolution information for conflicts that still exist.
+  // 18. Replace calculated conflicts while retaining resolutions
+  // for conflicts that still match the previous conflict identity.
   await tx.rosterConflict.deleteMany({
     where: {
       rosterId: roster.id,
@@ -682,12 +949,12 @@ export async function revalidateDraftRosterWithClient(
   if (result.conflicts.length > 0) {
     await tx.rosterConflict.createMany({
       data: result.conflicts.map((item) => {
-        const key = [
-          item.date,
-          item.brandProcessId || "",
-          item.severity,
-          item.message,
-        ].join("|");
+        const key = getConflictKey({
+          date: item.date,
+          brandProcessId: item.brandProcessId || null,
+          severity: item.severity,
+          message: item.message,
+        });
 
         const previous = previousConflicts.get(key);
 
@@ -711,7 +978,9 @@ export async function revalidateDraftRosterWithClient(
     });
   }
 
-  // 13. Update parent roster version.
+  // 19. Update the roster version.
+  const now = new Date();
+
   const updated = await tx.roster.updateMany({
     where: {
       id: roster.id,
@@ -720,8 +989,8 @@ export async function revalidateDraftRosterWithClient(
       updatedAt: roster.updatedAt,
     },
     data: {
-      generatedAt: new Date(),
-      updatedAt: new Date(),
+      generatedAt: now,
+      updatedAt: now,
     },
   });
 
@@ -731,7 +1000,7 @@ export async function revalidateDraftRosterWithClient(
     );
   }
 
-  // 14. Return the updated roster with allocations.
+  // 20. Return the updated roster.
   return tx.roster.findFirstOrThrow({
     where: {
       id: roster.id,
@@ -759,11 +1028,14 @@ export async function revalidateDraftRosterWithClient(
   });
 }
 
+// --------------------------------------------------
+// PUBLIC REVALIDATION ENTRY POINT
+// --------------------------------------------------
+
 /**
- * Public entry point used by existing callers.
+ * Revalidates an existing draft roster.
  *
- * Existing rosters are revalidated transactionally.
- * If no roster exists, a new roster is generated as before.
+ * If no roster exists, creates a new roster.
  */
 export async function revalidateRosterFromCurrentState(
   workspaceId: string,
@@ -773,24 +1045,40 @@ export async function revalidateRosterFromCurrentState(
   assertWorkspace(workspaceId);
   validatePeriod(year, month);
 
-  const result = await prisma.$transaction(
-    (tx) =>
-      revalidateDraftRosterWithClient(
-        tx,
-        workspaceId,
-        year,
-        month,
-      ),
-    {
-      isolationLevel:
-        Prisma.TransactionIsolationLevel.Serializable,
-    },
-  );
+  try {
+    const result = await prisma.$transaction(
+      (tx) =>
+        revalidateDraftRosterWithClient(
+          tx,
+          workspaceId,
+          year,
+          month,
+        ),
+      ROSTER_TRANSACTION_OPTIONS,
+    );
 
-  if (result) {
-    return result;
+    if (result) {
+      return result;
+    }
+
+    return generateAndSaveRoster(
+      workspaceId,
+      year,
+      month,
+    );
+  } catch (error) {
+    if (isPrismaError(error, "P2034")) {
+      throw new Error(
+        "Another operation modified scheduling data simultaneously. Refresh and try again.",
+      );
+    }
+
+    if (isPrismaError(error, "P2002")) {
+      throw new Error(
+        "A roster or roster allocation was created simultaneously. Refresh and try again.",
+      );
+    }
+
+    throw error;
   }
-
-  return generateAndSaveRoster(workspaceId, year, month);
 }
-

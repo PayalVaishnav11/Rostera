@@ -73,15 +73,6 @@ export async function loadSchedulerInputWithClient(
               validTo: true,
             },
           },
-          eligibilities: {
-            where: {
-              isTrained: true,
-              isAuthorized: true,
-            },
-            select: {
-              employeeId: true,
-            },
-          },
         },
       }),
 
@@ -133,10 +124,6 @@ export async function loadSchedulerInputWithClient(
         validFrom: assignment.validFrom,
         validTo: assignment.validTo,
       })),
-
-      eligibleEmployeeIds: bp.eligibilities.map(
-        (eligibility) => eligibility.employeeId,
-      ),
     }));
 
   return {

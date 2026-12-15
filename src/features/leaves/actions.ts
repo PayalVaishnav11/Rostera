@@ -32,31 +32,49 @@ import {
 } from "@/lib/actions/form-helpers";
 import { revalidateRosterFromCurrentState } from "@/lib/services/roster"
 
-export async function createLeaveAction(
-  formData: FormData,
-) {
+
+export async function createLeaveAction(formData: FormData) {
   const user = await requireAppRole(
     AppRole.ADMIN,
     AppRole.POD_LEAD,
   );
 
-  const employeeId = getFormString(
-    formData,
-    "employeeId",
-  );
+  const employeeId = getFormString(formData, "employeeId");
+  const startDate = getFormString(formData, "startDate");
+  const endDate = getFormString(formData, "endDate");
 
-  const date = getFormString(formData, "date");
   const kind = getAvailabilityKind(
     getFormString(formData, "kind"),
   );
 
-  const note = getOptionalFormString(
-    formData,
-    "note",
-  );
+  const note = getOptionalFormString(formData, "note");
 
-  if (!parseDateOnly(date)) {
-    throw new Error("Enter a valid date.");
+  const start = parseDateOnly(startDate);
+  const end = parseDateOnly(endDate);
+
+  if (!start || !end || endDate < startDate) {
+    throw new Error("Choose a valid start and end date.");
+  }
+
+  const duration =
+    Math.floor(
+      (Date.UTC(
+        end.getFullYear(),
+        end.getMonth(),
+        end.getDate(),
+      ) -
+        Date.UTC(
+          start.getFullYear(),
+          start.getMonth(),
+          start.getDate(),
+        )) /
+        86_400_000,
+    ) + 1;
+
+  if (duration > 90) {
+    throw new Error(
+      "An availability range cannot exceed 90 calendar days.",
+    );
   }
 
   const employee = await getEmployeeAccessTarget(
@@ -73,7 +91,8 @@ export async function createLeaveAction(
   await saveAvailability({
     workspaceId: user.workspaceId,
     employeeId,
-    date,
+    startDate,
+    endDate,
     kind,
     note,
   });
@@ -82,6 +101,7 @@ export async function createLeaveAction(
   revalidatePath("/roster");
   revalidatePath("/");
 }
+
 
 export async function createLeaveRequestAction(
   formData: FormData,

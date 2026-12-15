@@ -39,28 +39,8 @@ export type SchedulerBrandProcess = {
   processName: string;
   calendarType: CalendarType;
   minStaff: number;
-
-  /**
-   * Backward-compatible assignment list.
-   * Used when assignmentPeriods is not provided.
-   */
   assigneeIds: string[];
-
-  /**
-   * When supplied, assignments are evaluated against
-   * their effective date range.
-   */
   assignmentPeriods?: SchedulerAssignment[];
-
-  /**
-   * Employees who have BOTH training and authorization.
-   *
-   * When supplied, only these employees can count toward
-   * coverage. An empty array means nobody is eligible.
-   *
-   * When omitted, the legacy assignment behavior is retained.
-   */
-  eligibleEmployeeIds?: string[];
 };
 
 export type SchedulerAvailability = {
@@ -76,11 +56,6 @@ export type SchedulerInput = {
   brandProcesses: SchedulerBrandProcess[];
   holidays: string[];
   availability: SchedulerAvailability[];
-
-  /**
-   * Optional overrides after generation/manual edits:
-   * employeeId:date -> DayStatus
-   */
   dayOverrides?: Record<string, DayStatus>;
 };
 
@@ -115,22 +90,48 @@ export type SchedulerResult = {
 };
 
 // --------------------------------------------------
-// HELPERS
+// CONSTANTS AND HELPERS
 // --------------------------------------------------
+
+const VALID_WEEKDAYS: Weekday[] = [
+  "SUNDAY",
+  "MONDAY",
+  "TUESDAY",
+  "WEDNESDAY",
+  "THURSDAY",
+  "FRIDAY",
+  "SATURDAY",
+];
+
+const VALID_DAY_STATUSES: DayStatus[] = [
+  "WORKING",
+  "WEEKLY_OFF",
+  "LEAVE",
+  "COMP_OFF",
+  "HOLIDAY",
+  "UNAVAILABLE",
+];
+
+function overrideKey(employeeId: string, date: string) {
+  return `${employeeId}:${date}`;
+}
+
+function isValidDateOnly(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return false;
+  }
+
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+
+  return (
+    !Number.isNaN(parsed.getTime()) &&
+    parsed.toISOString().slice(0, 10) === value
+  );
+}
 
 function validateEmployeeWeeklyOffs(
   employee: SchedulerEmployee,
-) {
-  const validWeekdays = [
-    "SUNDAY",
-    "MONDAY",
-    "TUESDAY",
-    "WEDNESDAY",
-    "THURSDAY",
-    "FRIDAY",
-    "SATURDAY",
-  ];
-
+): void {
   if (
     !Array.isArray(employee.weeklyOffDays) ||
     employee.weeklyOffDays.length < 1 ||
@@ -152,7 +153,7 @@ function validateEmployeeWeeklyOffs(
 
   if (
     !employee.weeklyOffDays.every((day) =>
-      validWeekdays.includes(day),
+      VALID_WEEKDAYS.includes(day),
     )
   ) {
     throw new Error(
@@ -170,78 +171,22 @@ function validateEmployeeWeeklyOffs(
   }
 }
 
-function overrideKey(employeeId: string, date: string) {
-  return `${employeeId}:${date}`;
-}
-
-function isValidDateOnly(value: string) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
-    return false;
-  }
-
-  const parsed = new Date(`${value}T00:00:00.000Z`);
-
-  return (
-    !Number.isNaN(parsed.getTime()) &&
-    parsed.toISOString().slice(0, 10) === value
-  );
+function isAvailableStatus(
+  status: DayStatus | undefined,
+): boolean {
+  return status === "WORKING";
 }
 
 function isAssignmentActive(
   assignment: SchedulerAssignment,
   date: string,
-) {
-  const startsBeforeOrOnDate =
-    assignment.validFrom === null ||
-    assignment.validFrom <= date;
-
-  const endsAfterOrOnDate =
-    assignment.validTo === null ||
-    assignment.validTo >= date;
-
-  return startsBeforeOrOnDate && endsAfterOrOnDate;
-}
-
-/**
- * Returns employees who are assigned and eligible on a particular date.
- *
- * Assignment periods are inclusive:
- * validFrom <= date <= validTo.
- */
-function getActiveAssigneeIds(
-  bp: SchedulerBrandProcess,
-  date: string,
-  activeEmployeeIds?: Set<string>,
-): string[] {
-  const assignedIds = bp.assignmentPeriods
-    ? bp.assignmentPeriods
-      .filter((assignment) =>
-        isAssignmentActive(assignment, date),
-      )
-      .map((assignment) => assignment.employeeId)
-    : bp.assigneeIds;
-
-  const eligibleSet =
-    bp.eligibleEmployeeIds === undefined
-      ? null
-      : new Set(bp.eligibleEmployeeIds);
-
-  return [...new Set(assignedIds)].filter((id) => {
-    if (activeEmployeeIds && !activeEmployeeIds.has(id)) {
-      return false;
-    }
-
-    if (eligibleSet && !eligibleSet.has(id)) {
-      return false;
-    }
-
-    return true;
-  });
-}
-
-
-function isAvailableStatus(status: DayStatus | undefined) {
-  return status === "WORKING";
+): boolean {
+  return (
+    (assignment.validFrom === null ||
+      assignment.validFrom <= date) &&
+    (assignment.validTo === null ||
+      assignment.validTo >= date)
+  );
 }
 
 function hardStatusFromAvailability(
@@ -255,6 +200,43 @@ function hardStatusFromAvailability(
     case "UNAVAILABLE":
       return "UNAVAILABLE";
   }
+}
+
+function getEmployeeName(
+  employeeId: string,
+  employeesById: Map<string, SchedulerEmployee>,
+): string {
+  return employeesById.get(employeeId)?.name ?? employeeId;
+}
+
+// --------------------------------------------------
+// ASSIGNMENT RESOLUTION
+// --------------------------------------------------
+
+/**
+ * Returns distinct employees with active assignments on a date.
+ *
+ * Assignment periods are inclusive:
+ * validFrom <= date <= validTo.
+ *
+ * No training or authorization eligibility is used.
+ */
+function getActiveAssigneeIds(
+  bp: SchedulerBrandProcess,
+  date: string,
+  activeEmployeeIds: Set<string>,
+): string[] {
+  const assignedIds = bp.assignmentPeriods
+    ? bp.assignmentPeriods
+        .filter((assignment) =>
+          isAssignmentActive(assignment, date),
+        )
+        .map((assignment) => assignment.employeeId)
+    : bp.assigneeIds;
+
+  return [...new Set(assignedIds)].filter((employeeId) =>
+    activeEmployeeIds.has(employeeId),
+  );
 }
 
 // --------------------------------------------------
@@ -285,179 +267,82 @@ export function isOperatingDay(
 }
 
 // --------------------------------------------------
-// BACKUP SUGGESTIONS
+// INPUT VALIDATION
 // --------------------------------------------------
 
-function findBackups(
-  bp: SchedulerBrandProcess,
-  date: string,
-  dayMap: Map<string, DayStatus>,
-  employees: SchedulerEmployee[],
-  brandProcesses: SchedulerBrandProcess[],
-  employeeIds?: Set<string>,
-): string | null {
-  const targetAssignees = new Set(
-    getActiveAssigneeIds(bp, date, employeeIds),
-  );
-
-  const employeeById = new Map(
-    employees.map((employee) => [
-      employee.id,
-      employee,
-    ]),
-  );
-
-  const sameProcessElsewhere = brandProcesses.filter(
-    (other) =>
-      other.processId === bp.processId &&
-      other.id !== bp.id,
-  );
-
-  const candidates = new Map<
-    string,
-    { name: string; samePod: boolean }
-  >();
-
-  const primaryAssignee = employeeById.get(
-    getActiveAssigneeIds(bp, date, employeeIds)[0] ?? "",
-  );
-
-  for (const other of sameProcessElsewhere) {
-    const otherAssignees = getActiveAssigneeIds(
-      other,
-      date,
-      employeeIds,
-    );
-
-    for (const employeeId of otherAssignees) {
-      if (targetAssignees.has(employeeId)) {
-        continue;
-      }
-
-      const status = dayMap.get(
-        overrideKey(employeeId, date),
-      );
-
-      if (!isAvailableStatus(status)) {
-        continue;
-      }
-
-      const employee = employeeById.get(employeeId);
-
-      if (!employee) {
-        continue;
-      }
-
-      // A backup must also be eligible for the target
-      // brand-process when eligibility data is provided.
-      if (
-        bp.eligibleEmployeeIds !== undefined &&
-        !bp.eligibleEmployeeIds.includes(employeeId)
-      ) {
-        continue;
-      }
-
-      const samePod =
-        Boolean(employee.podId) &&
-        Boolean(primaryAssignee?.podId) &&
-        employee.podId === primaryAssignee?.podId;
-
-      if (!candidates.has(employeeId)) {
-        candidates.set(employeeId, {
-          name: employee.name,
-          samePod,
-        });
-      }
-    }
-  }
-
-  const ranked = [...candidates.values()].sort(
-    (a, b) =>
-      Number(b.samePod) - Number(a.samePod),
-  );
-
-  if (ranked.length === 0) {
-    return null;
-  }
-
-  return ranked
-    .slice(0, 3)
-    .map(
-      (candidate) =>
-        `${candidate.name}${candidate.samePod ? " (same pod)" : ""
-        }`,
-    )
-    .join("; ");
-}
-
-// --------------------------------------------------
-// MAIN SCHEDULER
-// --------------------------------------------------
-
-/**
- * Coverage-first monthly roster generator.
- *
- * Hard constraints:
- * - Leave, comp-off and unavailability
- * - Brand-process operating calendars
- * - Assignment validity periods
- * - Training and authorization eligibility
- * - Minimum staffing requirements
- *
- * Soft constraints:
- * - Preferred weekly offs
- * - Public holiday offs when coverage permits
- *
- * Public holidays are not automatic employee offs.
- * ALWAYS_ON processes may still require employees to work.
- */
-export function generateRoster(
+function validateSchedulerInput(
   input: SchedulerInput,
-): SchedulerResult {
-  if (
-    !Number.isInteger(input.year) ||
-    input.year < 2000 ||
-    input.year > 2100
-  ) {
-    throw new Error("Invalid scheduler year.");
-  }
-
-  if (
-    !Number.isInteger(input.month) ||
-    input.month < 1 ||
-    input.month > 12
-  ) {
-    throw new Error("Invalid scheduler month.");
-  }
-
-  const dates = monthDays(input.year, input.month);
-  const holidaySet = new Set(input.holidays);
-
-  const employeeIds = new Set(
-    input.employees.map((employee) => employee.id),
-  );
+  dates: string[],
+): void {
+  const employeeIds = new Set<string>();
 
   for (const employee of input.employees) {
-    if (!employee.id || !employee.name) {
-      throw new Error("Every scheduler employee must have an ID and name.");
+    if (!employee.id || !employee.name.trim()) {
+      throw new Error(
+        "Every scheduler employee must have a valid ID and name.",
+      );
     }
 
+    if (employeeIds.has(employee.id)) {
+      throw new Error(
+        `Duplicate scheduler employee ID: ${employee.id}.`,
+      );
+    }
+
+    employeeIds.add(employee.id);
     validateEmployeeWeeklyOffs(employee);
   }
 
-  // Validate input before generating the roster.
+  const brandProcessIds = new Set<string>();
+
   for (const bp of input.brandProcesses) {
+    if (!bp.id || !bp.brandId || !bp.processId) {
+      throw new Error(
+        "Every brand-process must have valid identifiers.",
+      );
+    }
+
+    if (brandProcessIds.has(bp.id)) {
+      throw new Error(
+        `Duplicate brand-process ID: ${bp.id}.`,
+      );
+    }
+
+    brandProcessIds.add(bp.id);
+
     if (
       !Number.isInteger(bp.minStaff) ||
-      bp.minStaff < 1
+      bp.minStaff < 0
     ) {
       throw new Error(
         `Invalid minimum staffing requirement for ${bp.brandName} / ${bp.processName}.`,
       );
     }
 
-    for (const assignment of bp.assignmentPeriods ?? []) {
+    if (!Array.isArray(bp.assigneeIds)) {
+      throw new Error(
+        `Invalid assignment list for ${bp.brandName} / ${bp.processName}.`,
+      );
+    }
 
+    for (const employeeId of bp.assigneeIds) {
+      if (!employeeIds.has(employeeId)) {
+        throw new Error(
+          `Brand-process ${bp.brandName} / ${bp.processName} references an unknown or inactive employee.`,
+        );
+      }
+    }
+
+    const periods = bp.assignmentPeriods ?? [];
+
+    const periodEmployeePairs = new Set<string>();
+
+    for (const assignment of periods) {
+      if (!employeeIds.has(assignment.employeeId)) {
+        throw new Error(
+          `Assignment for ${bp.brandName} / ${bp.processName} references an unknown or inactive employee.`,
+        );
+      }
 
       if (
         assignment.validFrom !== null &&
@@ -486,12 +371,49 @@ export function generateRoster(
           `Assignment start date is after its end date for employee ${assignment.employeeId}.`,
         );
       }
+
+      const pairKey = [
+        assignment.employeeId,
+        assignment.validFrom ?? "",
+        assignment.validTo ?? "",
+      ].join("|");
+
+      if (periodEmployeePairs.has(pairKey)) {
+        throw new Error(
+          `Duplicate assignment period for employee ${assignment.employeeId} in ${bp.brandName} / ${bp.processName}.`,
+        );
+      }
+
+      periodEmployeePairs.add(pairKey);
     }
   }
 
-  const availabilityByEmpDate = new Map<string, SchedulerAvailability>();
+  const holidaySet = new Set<string>();
 
-  // Validate availability before adding it to the map.
+  for (const holiday of input.holidays) {
+    if (!isValidDateOnly(holiday)) {
+      throw new Error(
+        `Invalid public holiday date: ${holiday}.`,
+      );
+    }
+
+    if (!dates.includes(holiday)) {
+      throw new Error(
+        `Public holiday ${holiday} is outside the selected roster month.`,
+      );
+    }
+
+    if (holidaySet.has(holiday)) {
+      throw new Error(
+        `Duplicate public holiday date: ${holiday}.`,
+      );
+    }
+
+    holidaySet.add(holiday);
+  }
+
+  const availabilityKeys = new Set<string>();
+
   for (const item of input.availability) {
     if (!employeeIds.has(item.employeeId)) {
       throw new Error(
@@ -510,16 +432,223 @@ export function generateRoster(
         `Availability date ${item.date} is outside the selected roster month.`,
       );
     }
+
+    const key = overrideKey(item.employeeId, item.date);
+
+    if (availabilityKeys.has(key)) {
+      throw new Error(
+        `Multiple availability records exist for employee ${item.employeeId} on ${item.date}.`,
+      );
+    }
+
+    availabilityKeys.add(key);
   }
 
-  // Store validated availability.
-  for (const availability of input.availability) {
+  for (const [key, status] of Object.entries(
+    input.dayOverrides ?? {},
+  )) {
+    if (!VALID_DAY_STATUSES.includes(status)) {
+      throw new Error(
+        `Invalid manual day override for ${key}.`,
+      );
+    }
+  }
+}
+
+// --------------------------------------------------
+// BACKUP SUGGESTIONS
+// --------------------------------------------------
+
+/**
+ * Finds potential backup employees who:
+ * - Are active employees.
+ * - Have an active assignment to the same process elsewhere.
+ * - Are working on the requested date.
+ * - Are not already assigned to the target brand-process.
+ *
+ * This is a suggestion only. It does not transfer an assignment
+ * or guarantee that the other brand can release the employee.
+ */
+function findBackups(
+  bp: SchedulerBrandProcess,
+  date: string,
+  dayMap: Map<string, DayStatus>,
+  employees: SchedulerEmployee[],
+  brandProcesses: SchedulerBrandProcess[],
+  employeeIds: Set<string>,
+): string | null {
+  const targetAssignees = new Set(
+    getActiveAssigneeIds(bp, date, employeeIds),
+  );
+
+  const employeeById = new Map(
+    employees.map((employee) => [
+      employee.id,
+      employee,
+    ]),
+  );
+
+  const primaryAssignee = employeeById.get(
+    [...targetAssignees][0] ?? "",
+  );
+
+  const candidates = new Map<
+    string,
+    {
+      name: string;
+      samePod: boolean;
+      sourceBrands: Set<string>;
+    }
+  >();
+
+  for (const other of brandProcesses) {
+    if (
+      other.processId !== bp.processId ||
+      other.id === bp.id
+    ) {
+      continue;
+    }
+
+    const otherAssignees = getActiveAssigneeIds(
+      other,
+      date,
+      employeeIds,
+    );
+
+    for (const employeeId of otherAssignees) {
+      if (targetAssignees.has(employeeId)) {
+        continue;
+      }
+
+      if (
+        !isAvailableStatus(
+          dayMap.get(overrideKey(employeeId, date)),
+        )
+      ) {
+        continue;
+      }
+
+      const employee = employeeById.get(employeeId);
+
+      if (!employee) {
+        continue;
+      }
+
+      const samePod =
+        Boolean(employee.podId) &&
+        Boolean(primaryAssignee?.podId) &&
+        employee.podId === primaryAssignee?.podId;
+
+      const existing = candidates.get(employeeId);
+
+      if (existing) {
+        existing.sourceBrands.add(other.brandName);
+      } else {
+        candidates.set(employeeId, {
+          name: employee.name,
+          samePod,
+          sourceBrands: new Set([other.brandName]),
+        });
+      }
+    }
+  }
+
+  const ranked = [...candidates.values()].sort(
+    (a, b) =>
+      Number(b.samePod) - Number(a.samePod) ||
+      a.name.localeCompare(b.name),
+  );
+
+  if (ranked.length === 0) {
+    return null;
+  }
+
+  return ranked
+    .slice(0, 3)
+    .map((candidate) => {
+      const podLabel = candidate.samePod
+        ? " (same pod)"
+        : "";
+
+      return (
+        `${candidate.name}${podLabel} — currently assigned to ` +
+        [...candidate.sourceBrands].join(", ")
+      );
+    })
+    .join("; ");
+}
+
+// --------------------------------------------------
+// MAIN SCHEDULER
+// --------------------------------------------------
+
+/**
+ * Coverage-first monthly roster generator.
+ *
+ * Hard constraints:
+ * - Leave, comp-off and unavailability.
+ * - Brand-process operating calendars.
+ * - Assignment validity periods.
+ * - Mandatory weekly offs.
+ * - Minimum staffing requirements.
+ *
+ * Soft constraints:
+ * - Preferred weekly offs.
+ * - Public holiday offs when coverage permits.
+ *
+ * Public holidays are not automatic employee offs.
+ * ALWAYS_ON processes may still require employees to work.
+ *
+ * Important:
+ * The current data model has no shift times or daily capacity.
+ * Therefore, this engine does not claim to detect time overlaps
+ * between multiple process responsibilities.
+ */
+export function generateRoster(
+  input: SchedulerInput,
+): SchedulerResult {
+  if (
+    !Number.isInteger(input.year) ||
+    input.year < 2000 ||
+    input.year > 2100
+  ) {
+    throw new Error("Invalid scheduler year.");
+  }
+
+  if (
+    !Number.isInteger(input.month) ||
+    input.month < 1 ||
+    input.month > 12
+  ) {
+    throw new Error("Invalid scheduler month.");
+  }
+
+  const dates = monthDays(input.year, input.month);
+
+  validateSchedulerInput(input, dates);
+
+  const holidaySet = new Set(input.holidays);
+
+  const employeeIds = new Set(
+    input.employees.map((employee) => employee.id),
+  );
+
+  const employeesById = new Map(
+    input.employees.map((employee) => [
+      employee.id,
+      employee,
+    ]),
+  );
+
+  const availabilityByEmpDate = new Map<
+    string,
+    SchedulerAvailability
+  >();
+
+  for (const item of input.availability) {
     availabilityByEmpDate.set(
-      overrideKey(
-        availability.employeeId,
-        availability.date,
-      ),
-      availability,
+      overrideKey(item.employeeId, item.date),
+      item,
     );
   }
 
@@ -536,35 +665,38 @@ export function generateRoster(
 
       const availability = availabilityByEmpDate.get(key);
 
-      // Leave, comp-off and unavailability take precedence.
+      // Approved availability takes precedence over manual
+      // day overrides.
       if (availability) {
-        dayMap.set(key, hardStatusFromAvailability(availability.kind));
+        dayMap.set(
+          key,
+          hardStatusFromAvailability(availability.kind),
+        );
+
         continue;
       }
 
       const override = input.dayOverrides?.[key];
 
       const weekday = weekdayOf(date);
-      const weekdayName = WEEKDAY_NAMES[weekday].toUpperCase() as Weekday;
+      const weekdayName =
+        WEEKDAY_NAMES[weekday].toUpperCase() as Weekday;
 
       const isMandatoryWeeklyOff =
         employee.weeklyOffPolicy === "MANDATORY" &&
         employee.weeklyOffDays.includes(weekdayName);
 
       if (isMandatoryWeeklyOff) {
-        // A manual WORKING override cannot bypass a mandatory weekly off.
         if (override === "WORKING") {
           throw new Error(
             `Cannot assign ${employee.name} to work on their mandatory weekly off (${date}).`,
           );
         }
 
-        // Preserve an explicit non-working override.
-        dayMap.set(key, override ?? "WEEKLY_OFF");
+        dayMap.set(key, "WEEKLY_OFF");
         continue;
       }
 
-      // Preserve valid manual overrides for other days.
       if (override) {
         dayMap.set(key, override);
         continue;
@@ -575,59 +707,78 @@ export function generateRoster(
   }
 
   // ------------------------------------------------
-  // COVERAGE CHECK
+  // COVERAGE HELPERS
   // ------------------------------------------------
 
-  function coverageHoldsWithout(
+  function getAvailableAssigneeIds(
+    bp: SchedulerBrandProcess,
+    date: string,
+    excludedEmployeeId?: string,
+  ): string[] {
+    return getActiveAssigneeIds(
+      bp,
+      date,
+      employeeIds,
+    ).filter((employeeId) => {
+      if (employeeId === excludedEmployeeId) {
+        return false;
+      }
+
+      return isAvailableStatus(
+        dayMap.get(overrideKey(employeeId, date)),
+      );
+    });
+  }
+
+  function getBlockingProcessesWithout(
     employeeId: string,
     date: string,
     covered: SchedulerBrandProcess[],
-  ): {
-    ok: boolean;
-    blocking: SchedulerBrandProcess[];
-  } {
-    const blocking: SchedulerBrandProcess[] = [];
-
-    for (const bp of covered) {
-      if (!isOperatingDay(date, bp.calendarType, holidaySet)) {
-        continue;
+  ): SchedulerBrandProcess[] {
+    return covered.filter((bp) => {
+      if (
+        !isOperatingDay(
+          date,
+          bp.calendarType,
+          holidaySet,
+        )
+      ) {
+        return false;
       }
 
-      const activeAssignees = getActiveAssigneeIds(
+      const available = getAvailableAssigneeIds(
         bp,
         date,
-        employeeIds,
+        employeeId,
       );
 
-      const available = activeAssignees.filter((id) => {
-        if (id === employeeId) return false;
-
-        return isAvailableStatus(
-          dayMap.get(overrideKey(id, date)),
-        );
-      }).length;
-
-      if (available < bp.minStaff) {
-        blocking.push(bp);
-      }
-    }
-
-    return {
-      ok: blocking.length === 0,
-      blocking,
-    };
+      return available.length < bp.minStaff;
+    });
   }
 
   // ------------------------------------------------
-  // PASS 2: PREFERRED WEEKLY OFFS + HOLIDAYS
+  // PASS 2: PREFERRED WEEKLY OFFS + PUBLIC HOLIDAYS
   // ------------------------------------------------
 
-  for (const employee of input.employees) {
+  /**
+   * Rotate the employee processing order by month and date.
+   * This reduces the persistent advantage of employees
+   * appearing first in the employee query.
+   */
+  for (const date of dates) {
+    const rotation =
+      (input.year + input.month + Number(date.slice(-2))) %
+      Math.max(input.employees.length, 1);
 
+    const orderedEmployees = [
+      ...input.employees.slice(rotation),
+      ...input.employees.slice(0, rotation),
+    ];
 
-    for (const date of dates) {
+    for (const employee of orderedEmployees) {
       const key = overrideKey(employee.id, date);
 
+      // Explicit day overrides are preserved.
       if (input.dayOverrides?.[key]) {
         continue;
       }
@@ -636,39 +787,52 @@ export function generateRoster(
         continue;
       }
 
-      const current = dayMap.get(key);
-
-      if (current !== "WORKING") {
+      if (dayMap.get(key) !== "WORKING") {
         continue;
       }
-
-      const wantsHoliday = holidaySet.has(date);
 
       const weekday = weekdayOf(date);
-      const weekdayName = WEEKDAY_NAMES[weekday].toUpperCase() as Weekday;
+      const weekdayName =
+        WEEKDAY_NAMES[weekday].toUpperCase() as Weekday;
 
-      const wantsWeeklyOff = employee.weeklyOffPolicy === "PREFERRED" && employee.weeklyOffDays.includes(weekdayName);
+      const wantsWeeklyOff =
+        employee.weeklyOffPolicy === "PREFERRED" &&
+        employee.weeklyOffDays.includes(weekdayName);
 
-      if (!wantsHoliday && !wantsWeeklyOff) {
+      const wantsHolidayOff = holidaySet.has(date);
+
+      if (!wantsWeeklyOff && !wantsHolidayOff) {
         continue;
       }
-
-      const status: DayStatus = wantsWeeklyOff? "WEEKLY_OFF" : "HOLIDAY";
 
       const covered = input.brandProcesses.filter((bp) =>
-        getActiveAssigneeIds(bp, date, employeeIds).includes(employee.id)
-      );
-      const { ok, blocking } =
-        coverageHoldsWithout(
-          employee.id,
+        getActiveAssigneeIds(
+          bp,
           date,
-          covered,
+          employeeIds,
+        ).includes(employee.id),
+      );
+
+      const blocking = getBlockingProcessesWithout(
+        employee.id,
+        date,
+        covered,
+      );
+
+      if (blocking.length === 0) {
+        dayMap.set(
+          key,
+          wantsWeeklyOff ? "WEEKLY_OFF" : "HOLIDAY",
         );
 
-      if (ok) {
-        dayMap.set(key, status);
         continue;
       }
+
+      const blockingNames = blocking
+        .map(
+          (bp) => `${bp.brandName} / ${bp.processName}`,
+        )
+        .join(", ");
 
       if (wantsWeeklyOff) {
         softConflicts.push({
@@ -679,23 +843,33 @@ export function generateRoster(
           severity: "SOFT",
           message:
             `${employee.name}'s preferred ` +
-            `${WEEKDAY_NAMES[weekday]} off was skipped to keep coverage on ` +
-            `${blocking.map((bp) => `${bp.brandName} ${bp.processName}`).join(", ")}.`,
-          requiredStaff: 1,
-          availableStaff: 0,
+            `${WEEKDAY_NAMES[weekday]} off was deferred because ` +
+            `coverage would fall below minimum for ${blockingNames}.`,
+          requiredStaff: blocking[0]?.minStaff ?? 0,
+          availableStaff: getAvailableAssigneeIds(
+            blocking[0],
+            date,
+            employee.id,
+          ).length,
           backupSuggestion: null,
         });
-      } else if (wantsHoliday) {
+      } else if (wantsHolidayOff) {
         softConflicts.push({
           date,
           brandProcessId: blocking[0]?.id ?? "",
           brandName: blocking[0]?.brandName ?? "—",
           processName: blocking[0]?.processName ?? "—",
           severity: "SOFT",
-          message: `${employee.name} stayed working on public holiday ` +
-            `${date} to cover ${blocking.map((bp) => `${bp.brandName} ${bp.processName}`).join(", ")}.`,
-          requiredStaff: 1,
-          availableStaff: 0,
+          message:
+            `${employee.name} remained working on public holiday ` +
+            `${date} because coverage would fall below minimum for ` +
+            `${blockingNames}.`,
+          requiredStaff: blocking[0]?.minStaff ?? 0,
+          availableStaff: getAvailableAssigneeIds(
+            blocking[0],
+            date,
+            employee.id,
+          ).length,
           backupSuggestion: null,
         });
       }
@@ -720,57 +894,64 @@ export function generateRoster(
         continue;
       }
 
+      if (bp.minStaff === 0) {
+        continue;
+      }
+
       const activeAssignees = getActiveAssigneeIds(
         bp,
         date,
         employeeIds,
       );
 
-      const statuses = activeAssignees.map(
-        (employeeId) => ({
-          id: employeeId,
-          status:
-            dayMap.get(
-              overrideKey(employeeId, date),
-            ) ?? "WORKING",
-        }),
-      );
+      const availableAssignees =
+        getAvailableAssigneeIds(bp, date);
 
-      const available = statuses.filter((item) =>
-        isAvailableStatus(item.status),
-      );
-
-      if (available.length >= bp.minStaff) {
+      if (availableAssignees.length >= bp.minStaff) {
         continue;
       }
 
-      const blocked = statuses
+      const blocked = activeAssignees
         .filter(
-          (item) =>
-            !isAvailableStatus(item.status),
+          (employeeId) =>
+            !isAvailableStatus(
+              dayMap.get(overrideKey(employeeId, date)),
+            ),
         )
-        .map((item) => {
-          const name =
-            input.employees.find(
-              (employee) =>
-                employee.id === item.id,
-            )?.name ?? item.id;
+        .map((employeeId) => {
+          const status =
+            dayMap.get(overrideKey(employeeId, date)) ??
+            "UNAVAILABLE";
 
           return (
-            `${name} (` +
-            `${item.status.toLowerCase().replace("_", " ")})`
+            `${getEmployeeName(employeeId, employeesById)} ` +
+            `(${status.toLowerCase().replaceAll("_", " ")})`
           );
         });
 
-      const sole =
-        activeAssignees.length === 1
-          ? " They are the only active eligible assignee for this brand-process."
-          : "";
-
       const noAssignments =
         activeAssignees.length === 0
-          ? " No active, eligible employees are assigned."
+          ? " No active employees are assigned to this process."
           : "";
+
+      const insufficientAssignedStaff =
+        activeAssignees.length < bp.minStaff
+          ? ` Only ${activeAssignees.length} active assigned employee(s) exist, below the required ${bp.minStaff}.`
+          : "";
+
+      const unavailableEmployees =
+        blocked.length > 0
+          ? ` Unavailable assigned employees: ${blocked.join("; ")}.`
+          : "";
+
+      const message =
+        `${bp.brandName} / ${bp.processName} requires ` +
+        `${bp.minStaff} employee(s) on ${date}, but only ` +
+        `${availableAssignees.length} active assigned employee(s) ` +
+        `are available.` +
+        noAssignments +
+        insufficientAssignedStaff +
+        unavailableEmployees;
 
       hardConflicts.push({
         date,
@@ -778,16 +959,9 @@ export function generateRoster(
         brandName: bp.brandName,
         processName: bp.processName,
         severity: "HARD",
-        message:
-          `${bp.brandName} / ${bp.processName} needs ` +
-          `${bp.minStaff} on ${date} but only ` +
-          `${available.length} available.` +
-          `${sole}${noAssignments}` +
-          (blocked.length
-            ? ` Unavailable: ${blocked.join("; ")}.`
-            : ""),
+        message,
         requiredStaff: bp.minStaff,
-        availableStaff: available.length,
+        availableStaff: availableAssignees.length,
         backupSuggestion: findBackups(
           bp,
           date,
@@ -801,7 +975,7 @@ export function generateRoster(
   }
 
   // ------------------------------------------------
-  // BUILD FINAL DAY PLAN
+  // PASS 4: BUILD FINAL DAY PLAN
   // ------------------------------------------------
 
   const days: RosterDayPlan[] = [];
@@ -820,16 +994,26 @@ export function generateRoster(
   }
 
   // ------------------------------------------------
-  // BUILD AUTOMATIC ALLOCATION PLAN
+  // PASS 5: BUILD ALLOCATION PLAN
   // ------------------------------------------------
 
+  /**
+   * An assignment represents an employee's responsibility
+   * for a brand-process while that assignment is active.
+   *
+   * Therefore all active, working assignees receive an
+   * allocation. minStaff is checked separately as a minimum
+   * coverage threshold.
+   *
+   * This does not calculate time overlap or workload capacity.
+   * Those require shift/capacity data not present in the model.
+   */
   const allocations: RosterAllocationPlan[] = [];
 
   const allocationKeys = new Set<string>();
 
   for (const date of dates) {
     for (const bp of input.brandProcesses) {
-      // Do not allocate employees on non-operating days.
       if (
         !isOperatingDay(
           date,
@@ -840,8 +1024,6 @@ export function generateRoster(
         continue;
       }
 
-      // Get employees assigned to this process
-      // whose assignment is active on this date.
       const activeAssignees = getActiveAssigneeIds(
         bp,
         date,
@@ -849,13 +1031,10 @@ export function generateRoster(
       );
 
       for (const employeeId of activeAssignees) {
-        const status =
-          dayMap.get(
-            overrideKey(employeeId, date),
-          ) ?? "WORKING";
+        const status = dayMap.get(
+          overrideKey(employeeId, date),
+        );
 
-        // Only employees with an available working status
-        // can receive generated allocations.
         if (!isAvailableStatus(status)) {
           continue;
         }
@@ -866,7 +1045,6 @@ export function generateRoster(
           bp.id,
         ].join("|");
 
-        // Prevent duplicate employee/day/process allocations.
         if (allocationKeys.has(key)) {
           continue;
         }
@@ -883,7 +1061,7 @@ export function generateRoster(
   }
 
   // ------------------------------------------------
-  // RETURN FINAL SCHEDULER RESULT
+  // RETURN RESULT
   // ------------------------------------------------
 
   return {
@@ -901,8 +1079,8 @@ export function generateRoster(
 // --------------------------------------------------
 
 /**
- * Revalidate after a manual day change without
- * regenerating unrelated weekly offs.
+ * Revalidates after manual day changes without regenerating
+ * unrelated weekly offs.
  */
 export function validateWithOverrides(
   input: SchedulerInput,

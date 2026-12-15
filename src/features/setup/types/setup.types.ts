@@ -96,6 +96,7 @@ export type SetupLeave = {
   kind: string;
   note: string | null;
   employee: {
+    id: string;
     name: string;
   };
 };

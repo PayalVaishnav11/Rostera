@@ -468,13 +468,14 @@ function RosterHeader({
         {roster && role === AppRole.ADMIN && (
           <Button
             variant="outline"
+            nativeButton={false}
             render={
-                <a href={`/api/export?year=${year}&month=${month}`} />
+              <a href={`/api/export?year=${year}&month=${month}`} />
             }
-            >
+          >
             <ClipboardList className="mr-2 size-4" />
             Export CSV
-         </Button>
+          </Button>
         )}
       </div>
     </header>
